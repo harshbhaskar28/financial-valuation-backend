@@ -444,3 +444,13 @@ test('the local summary copes with missing statements, quote and targets', async
   assert.match(body.result.valuationTakeaway, /targets are unavailable/);
   assert.doesNotMatch(JSON.stringify(body.result), /undefined|NaN/);
 });
+
+test('a rate-limited Yahoo crumb request is not cached', async () => {
+  // Expire the session left by earlier tests
+  useFetch([[/quoteSummary/, () => ({ status: 401 })]]);
+  await call('/api/company/TEST');
+  useFetch([[/quoteSummary/, () => ({ status: 401 })], [/getcrumb/, () => ({ status: 429 })]]);
+  assert.equal((await call('/api/company/TEST')).body.analystConsensus, null);
+  useFetch();
+  assert.equal((await call('/api/company/TEST')).body.analystConsensus.mean, 60);
+});

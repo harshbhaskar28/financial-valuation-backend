@@ -103,7 +103,11 @@ async function openSession() {
 
 async function quoteSummary(ticker, module) {
   for (let attempt = 0; ; attempt++) {
-    const current = session ??= openSession();
+    // A failed handshake must not stay cached
+    const current = session ??= openSession().catch(error => {
+      session = null;
+      throw error;
+    });
     try {
       const { headers, crumb } = await current;
       const data = await getJson(
