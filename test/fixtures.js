@@ -72,7 +72,23 @@ function chart(url) {
   };
 }
 
+const raw = value => ({ raw: value });
+
 const ROUTES = [
+  [/fc\.yahoo\.com/, () => ({ status: 404, headers: { 'set-cookie': 'A3=cookie; Path=/' } })],
+  [/getcrumb/, () => ({ body: 'crumb' })],
+  [/quoteSummary\/TEST/, () => ({
+    body: {
+      quoteSummary: {
+        result: [{
+          financialData: {
+            targetMeanPrice: raw(60), targetMedianPrice: raw(62), targetHighPrice: raw(75), targetLowPrice: raw(40),
+            numberOfAnalystOpinions: raw(12)
+          }
+        }]
+      }
+    }
+  })],
   [/finance\/chart\//, chart],
   [/finance\/search/, () => ({ body: { quotes: [{ symbol: 'TEST', longname: 'Test Co', quoteType: 'EQUITY', sector: 'Technology', industry: 'Software' }] } })],
   [/recommendationsbysymbol/, () => ({ body: { finance: { result: [{ recommendedSymbols: [{ symbol: 'PEER' }] }] } } })],
@@ -89,10 +105,11 @@ function fakeFetch(overrides = []) {
   const impl = async (url, options) => {
     calls.push({ url, options });
     const route = [...overrides, ...ROUTES].find(([pattern]) => pattern.test(url));
-    const { status = 200, body = {} } = route ? await route[1](url, options) : { status: 404 };
+    const { status = 200, body = {}, headers = {} } = route ? await route[1](url, options) : { status: 404 };
     return {
       status,
       ok: status < 400,
+      headers: { get: name => headers[name] ?? null },
       json: async () => body,
       text: async () => body
     };

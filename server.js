@@ -7,7 +7,7 @@ const { getCompany, getQuote, getFinancials, getProfile, buildQuote } = require(
 const { searchCompanies } = require('./src/search');
 const { getPeers } = require('./src/peers');
 const { getMacro } = require('./src/macro');
-const { runTask, callAnthropic } = require('./src/ai');
+const { runTask, runMessages } = require('./src/ai');
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -28,7 +28,10 @@ app.get('/test-keys', (req, res) => {
     alpha_vantage_key_exists: !!process.env.ALPHA_VANTAGE_API_KEY,
     alpha_vantage_key_length: process.env.ALPHA_VANTAGE_API_KEY ? process.env.ALPHA_VANTAGE_API_KEY.length : 0,
     anthropic_key_exists: !!process.env.ANTHROPIC_API_KEY,
-    anthropic_key_length: process.env.ANTHROPIC_API_KEY ? process.env.ANTHROPIC_API_KEY.length : 0
+    anthropic_key_length: process.env.ANTHROPIC_API_KEY ? process.env.ANTHROPIC_API_KEY.length : 0,
+    groq_key_exists: !!process.env.GROQ_API_KEY,
+    gemini_key_exists: !!process.env.GEMINI_API_KEY,
+    openrouter_key_exists: !!process.env.OPENROUTER_API_KEY
   });
 });
 
@@ -98,11 +101,11 @@ app.get('/api/profile/:ticker', async (req, res) => {
   }]);
 });
 
-// Anthropic AI endpoint: structured tasks, or raw Messages API passthrough
+// AI endpoint: structured tasks, or raw Messages API passthrough
 app.post('/api/ai-analysis', async (req, res) => {
   const body = req.body || {};
   if (body.messages) {
-    return res.json(await callAnthropic(body));
+    return res.json(await runMessages(body));
   }
   res.json(await runTask(body));
 });

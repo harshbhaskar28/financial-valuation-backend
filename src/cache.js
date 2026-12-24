@@ -99,6 +99,7 @@ const TTL = {
   search: HOUR,
   macro: HOUR,
   financials: 12 * HOUR,
+  targets: 6 * HOUR,
   partial: 5 * MINUTE,
   profile: 24 * HOUR,
   reference: 24 * HOUR

@@ -1,9 +1,8 @@
-const { fetchRaw } = require('./http');
 const { ApiError, normalizeTicker } = require('./errors');
 const { getCompany } = require('./company');
 const { curatedPeers } = require('./peers');
-
-const DEFAULT_MODEL = 'claude-sonnet-4-6';
+const llm = require('./llm');
+const local = require('./localSummary');
 
 const string = { type: 'string' };
 const number = { type: 'number' };
@@ -42,56 +41,87 @@ const TASKS = {
   }
 };
 
-async function callAnthropic(body) {
-  if (!process.env.ANTHROPIC_API_KEY) {
-    throw new ApiError(503, 'AI_NOT_CONFIGURED', 'AI analysis is unavailable: ANTHROPIC_API_KEY is not set');
-  }
-  let response;
-  let data;
-  try {
-    response = await fetchRaw('https://api.anthropic.com/v1/messages', {
-      method: 'POST',
-      timeout: 90000,
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-key': process.env.ANTHROPIC_API_KEY,
-        'anthropic-version': '2023-06-01'
-      },
-      body: JSON.stringify(body)
-    });
-    data = await response.json();
-  } catch {
-    throw new ApiError(502, 'UPSTREAM_ERROR', 'Could not get a response from Anthropic');
-  }
-  if (!response.ok || data.type === 'error') throw anthropicError(response.status, data.error);
-  return data;
-}
-
-// Auth failures are a server misconfiguration, so they are not reported as the caller's 401
-function anthropicError(upstreamStatus, { type = null, message = 'Anthropic request failed' } = {}) {
-  let status = 502;
-  let code = 'AI_UPSTREAM_ERROR';
-  if (upstreamStatus === 401 || upstreamStatus === 403) code = 'AI_AUTH_ERROR';
-  else if (upstreamStatus === 402 || type === 'billing_error' || /credit balance|billing/i.test(message)) [status, code] = [402, 'AI_BILLING_ERROR'];
-  else if (upstreamStatus === 429) [status, code] = [429, 'AI_RATE_LIMITED'];
-  else if (upstreamStatus === 400 || upstreamStatus === 413) [status, code] = [upstreamStatus, 'AI_INVALID_REQUEST'];
-  const error = new ApiError(status, code, message);
-  error.details = { provider: 'anthropic', upstreamStatus, type };
-  return error;
-}
-
 function summarize(company) {
-  const { ticker, profile, quote, financials } = company;
+  const { ticker, profile, quote, financials, analystConsensus } = company;
   return {
     ticker,
     profile: { ...profile, description: profile.description?.slice(0, 600) ?? null },
     quote,
+    analystConsensus,
     currency: financials.currency,
     annual: financials.annual.slice(0, 5),
     ltm: financials.ltm
   };
 }
 
+// Free tiers allow only a few thousand tokens per request
+function compact(summary) {
+  return JSON.stringify({ ...summary, annual: summary.annual.slice(0, 3) },
+    (key, value) => (value === null || key === 'missingStatements' ? undefined : value));
+}
+
+function matches(value, schema) {
+  if (schema.type === 'string') return typeof value === 'string' && value.trim() !== '';
+  if (schema.type === 'number') return typeof value === 'number' && Number.isFinite(value);
+  if (schema.type === 'array') {
+    return Array.isArray(value) && value.length >= (schema.minItems ?? 0) && value.length <= (schema.maxItems ?? Infinity)
+      && value.every(item => matches(item, schema.items));
+  }
+  return value !== null && typeof value === 'object' && schema.required.every(key => matches(value[key], schema.properties[key]));
+}
+
+// The rules the schema can only describe in words
+function consistentScenarios(result) {
+  const scenarios = Object.values(result);
+  const total = scenarios.reduce((sum, s) => sum + s.probability, 0);
+  return Math.abs(total - 1) <= 0.01
+    && scenarios.every(s => s.probability >= 0 && s.probability <= 1 && s.terminalGrowth < s.wacc);
+}
+
+function parseJson(text) {
+  try {
+    return JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1));
+  } catch {
+    return null;
+  }
+}
+
+const SYSTEM = 'You are an equity research analyst. Base every figure on the supplied data.';
+
+async function structuredFromAnthropic({ definition, prompt, company, model }) {
+  const usedModel = model || process.env.ANTHROPIC_MODEL || llm.ANTHROPIC_DEFAULT_MODEL;
+  const data = await llm.callAnthropic({
+    model: usedModel,
+    max_tokens: 4000,
+    system: SYSTEM,
+    tools: [{ name: 'submit_analysis', description: 'Return the analysis', input_schema: definition.schema }],
+    tool_choice: { type: 'tool', name: 'submit_analysis' },
+    messages: [{ role: 'user', content: `${prompt}\nCompany data (JSON):\n${JSON.stringify(summarize(company))}` }]
+  });
+
+  const result = data.content?.find(block => block.type === 'tool_use')?.input;
+  if (!result || data.stop_reason === 'max_tokens') {
+    throw new ApiError(502, 'AI_UPSTREAM_ERROR', 'Anthropic returned no structured result');
+  }
+  return { model: usedModel, result };
+}
+
+async function structuredFromFree(id, { task, definition, prompt, company }) {
+  const { text, model, truncated } = await llm.callFree(id, {
+    json: true,
+    messages: [
+      { role: 'system', content: `${SYSTEM} Reply with a single JSON object matching this JSON Schema:\n${JSON.stringify(definition.schema)}` },
+      { role: 'user', content: `${prompt}\nCompany data (JSON):\n${compact(summarize(company))}` }
+    ]
+  });
+  const result = parseJson(text);
+  if (truncated || !matches(result, definition.schema) || (task === 'scenarios' && !consistentScenarios(result))) {
+    throw new ApiError(502, 'AI_UPSTREAM_ERROR', `${llm.FREE_PROVIDERS[id].label} returned no structured result`);
+  }
+  return { model, result };
+}
+
+// memo and qa degrade to the local summary; other tasks report why no model answered
 async function runTask({ task, ticker, question, model }) {
   const definition = Object.hasOwn(TASKS, task) ? TASKS[task] : null;
   if (!definition) {
@@ -101,32 +131,87 @@ async function runTask({ task, ticker, question, model }) {
   if (task === 'qa' && !(typeof question === 'string' && question.trim())) {
     throw new ApiError(400, 'INVALID_REQUEST', '"question" is required for task "qa"');
   }
-  if (!process.env.ANTHROPIC_API_KEY) await callAnthropic();
+  const providers = llm.configuredProviders();
+  const fallback = Object.hasOwn(local.builders, task) ? local.builders[task] : null;
+  if (!providers.length && !fallback) throw llm.notConfigured();
 
   const company = await getCompany(symbol);
   const extra = [
     task === 'qa' ? `Question: ${question.trim().slice(0, 2000)}` : '',
     task === 'peers' && curatedPeers(symbol) ? `Candidate peers: ${curatedPeers(symbol).symbols.join(', ')}` : ''
   ].filter(Boolean).join('\n');
-  const usedModel = model || process.env.ANTHROPIC_MODEL || DEFAULT_MODEL;
+  const input = { task, definition, prompt: `${definition.instruction}\n${extra}`, company, model };
 
-  const data = await callAnthropic({
-    model: usedModel,
-    max_tokens: 4000,
-    system: 'You are an equity research analyst. Base every figure on the supplied data.',
-    tools: [{ name: 'submit_analysis', description: 'Return the analysis', input_schema: definition.schema }],
-    tool_choice: { type: 'tool', name: 'submit_analysis' },
-    messages: [{
-      role: 'user',
-      content: `${definition.instruction}\n${extra}\nCompany data (JSON):\n${JSON.stringify(summarize(company))}`
-    }]
-  });
-
-  const result = data.content?.find(block => block.type === 'tool_use')?.input;
-  if (!result || data.stop_reason === 'max_tokens') {
-    throw new ApiError(502, 'AI_UPSTREAM_ERROR', 'Anthropic returned no structured result');
+  const errors = [];
+  for (const provider of providers) {
+    try {
+      const answer = provider === 'anthropic' ? await structuredFromAnthropic(input) : await structuredFromFree(provider, input);
+      return { task, ticker: symbol, provider, ...answer };
+    } catch (error) {
+      if (!(error instanceof ApiError)) throw error;
+      errors.push({ provider, error });
+    }
   }
-  return { task, ticker: symbol, provider: 'anthropic', model: usedModel, result };
+  if (!fallback) throw errors[0].error;
+  const reasons = errors.length ? errors : [{ provider: null, error: llm.notConfigured() }];
+  return {
+    task,
+    ticker: symbol,
+    provider: 'local',
+    model: 'rules-based',
+    fallback: true,
+    label: local.LABEL,
+    fallbackReasons: reasons.map(({ provider, error }) => ({ provider, code: error.code, message: error.message })),
+    result: fallback(company)
+  };
 }
 
-module.exports = { runTask, callAnthropic, TASKS };
+const textOf = content => {
+  if (typeof content === 'string') return content;
+  return Array.isArray(content) && content.every(block => block?.type === 'text')
+    ? content.map(block => block.text).join('\n') : null;
+};
+
+// Anthropic-only features (tools, images) cannot be translated for the other providers
+function toChatMessages({ system, messages, tools }) {
+  if (tools || !Array.isArray(messages) || !messages.length) return null;
+  const converted = [...(system ? [{ role: 'system', content: system }] : []), ...messages]
+    .map(message => ({ role: message?.role, content: textOf(message?.content) }));
+  return converted.every(message => message.content !== null) ? converted : null;
+}
+
+// Raw Messages API requests, answered in the same shape by whichever provider works
+async function runMessages(body) {
+  const chat = toChatMessages(body);
+  const providers = llm.configuredProviders().filter(id => id === 'anthropic' || chat);
+  if (!providers.length) {
+    if (llm.configuredProviders().length) {
+      throw new ApiError(400, 'AI_INVALID_REQUEST', 'This request needs ANTHROPIC_API_KEY: only text messages work with free providers');
+    }
+    throw llm.notConfigured();
+  }
+
+  const errors = [];
+  for (const provider of providers) {
+    try {
+      if (provider === 'anthropic') return await llm.callAnthropic(body);
+      const { text, model, truncated } = await llm.callFree(provider, {
+        messages: chat,
+        temperature: body.temperature,
+        // Reasoning tokens count against the limit, so small requests get headroom
+        maxTokens: Math.min(Math.max(body.max_tokens || 0, 2000), llm.FREE_PROVIDERS[provider].maxTokens)
+      });
+      return {
+        type: 'message', role: 'assistant', provider, model,
+        content: [{ type: 'text', text }],
+        stop_reason: truncated ? 'max_tokens' : 'end_turn'
+      };
+    } catch (error) {
+      if (!(error instanceof ApiError)) throw error;
+      errors.push(error);
+    }
+  }
+  throw errors[0];
+}
+
+module.exports = { runTask, runMessages, TASKS };
