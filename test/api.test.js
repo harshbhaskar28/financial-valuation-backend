@@ -11,6 +11,7 @@ const clearAiVars = () => AI_VARS.forEach(name => delete process.env[name]);
 const app = require('../server');
 const { setFetch } = require('../src/http');
 const { cache } = require('../src/cache');
+const { getAnalystTargets } = require('../src/providers/yahoo');
 const { fakeFetch } = require('./fixtures');
 
 // dotenv may have loaded a developer's real keys when the app was required
@@ -427,6 +428,17 @@ test('Finviz supplies consensus after the Yahoo API and analysis page fail', asy
   assert.deepEqual(body.analystConsensusMeta, {
     status: 'available', source: 'finviz', checkedAt: body.analystConsensus.asOf
   });
+});
+
+test('Finviz uses a hyphen for a dotted ticker', async () => {
+  const url = 'https://finviz.com/quote.ashx?t=BRK-B';
+  useFetch([
+    [/quoteSummary|\/analysis\//, () => ({ status: 500 })],
+    [/finviz\.com\/quote\.ashx\?t=BRK-B$/, () => ({ body: '<tr><td>Target Price</td><td>500</td></tr>' })]
+  ]);
+  const data = await getAnalystTargets('BRK.B');
+  assert.equal(data?.mean, 500);
+  assert.equal(fetch.calls.find(request => request.url.includes('finviz.com'))?.url, url);
 });
 
 test('analyst targets fall back to the Alpha Vantage mean, else null with a warning', async () => {

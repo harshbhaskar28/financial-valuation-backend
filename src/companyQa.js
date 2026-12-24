@@ -5,6 +5,7 @@ const { latestFilings, parseFiling } = require('./filings');
 const { getText } = require('./http');
 const llm = require('./llm');
 const sec = require('./providers/sec');
+const { finvizQuoteUrl } = require('./providers/yahoo');
 const { isNumber, SECTIONS } = require('./statements');
 
 const STOP_WORDS = new Set('a about an and are as at be been by can cause caused company could did do does drivers driver drove driven end ended for from give had has have how i in is it its me much of on or please reason reported s show tell that the their this to was were what when which who why with would year'.split(' '));
@@ -79,7 +80,7 @@ function modelEvidence(context, company) {
 function providerUrl(source, ticker, cik) {
   const quote = `https://finance.yahoo.com/quote/${encodeURIComponent(ticker)}`;
   if (source === 'yahoo') return quote;
-  if (source === 'finviz') return `https://finviz.com/quote.ashx?t=${encodeURIComponent(ticker)}`;
+  if (source === 'finviz') return finvizQuoteUrl(ticker);
   if (source === 'sec-edgar' && cik) return `https://data.sec.gov/api/xbrl/companyfacts/CIK${String(cik).padStart(10, '0')}.json`;
   if (source === 'alpha-vantage') return 'https://www.alphavantage.co/';
   return null;

@@ -247,6 +247,8 @@ function parseFinviz(html) {
   };
 }
 
+const finvizQuoteUrl = ticker => `https://finviz.com/quote.ashx?t=${encodeURIComponent(ticker.replace(/\./g, '-'))}`;
+
 async function getAnalystTargets(ticker) {
   for (const host of summaryHosts) {
     const data = await quoteSummary(host, ticker);
@@ -254,7 +256,7 @@ async function getAnalystTargets(ticker) {
   }
   for (const [url, parse] of [
     [`https://finance.yahoo.com/quote/${symbolFor(ticker)}/analysis/`, parseAnalysisPage],
-    [`https://finviz.com/quote.ashx?t=${encodeURIComponent(ticker)}`, parseFinviz]
+    [finvizQuoteUrl(ticker), parseFinviz]
   ]) {
     const html = await getText(url, consensusOptions).catch(() => null);
     const data = parse(html);
@@ -354,5 +356,5 @@ async function getFinancials(ticker) {
 
 module.exports = {
   getAnalystTargets, getQuote, getBeta, computeBeta, getSplits, search, getRecommended, getFinancials,
-  parseTimeseries, parseQuoteSummary, parseAnalysisPage, parseFinviz
+  parseTimeseries, parseQuoteSummary, parseAnalysisPage, parseFinviz, finvizQuoteUrl
 };
