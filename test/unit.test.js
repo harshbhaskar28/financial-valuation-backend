@@ -211,3 +211,14 @@ test('minority interest is deducted once when deriving liabilities', () => {
   assert.equal(liabilities({ StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest: 400 }), 600);
   assert.equal(liabilities({ StockholdersEquity: 350 }), 600);
 });
+
+test('LTM EPS uses the annual figure only when both end on the same date', () => {
+  const period = (date, eps) => buildPeriod(date, 'Q', { eps, netIncome: 1 });
+  const quarters = [
+    period('2025-12-31', null), period('2025-09-30', 2), period('2025-06-30', 2), period('2025-03-31', 1)
+  ];
+  const eps = annual => computeLtm(quarters, annual).incomeStatement.eps;
+  assert.equal(eps([period('2025-12-31', 7)]), 7);
+  assert.equal(eps([period('2025-12-31', null)]), null);
+  assert.equal(eps([period('2024-12-31', 7)]), null);
+});

@@ -53,7 +53,7 @@ function buildPeriod(date, period, raw) {
 }
 
 // Trailing twelve months from the four latest consecutive quarters (newest first)
-function computeLtm(quarterly) {
+function computeLtm(quarterly, annual = []) {
   const quarters = quarterly.slice(0, 4);
   if (quarters.length < 4) return null;
   const span = (Date.parse(quarters[0].date) - Date.parse(quarters[3].date)) / 86400000;
@@ -66,6 +66,8 @@ function computeLtm(quarterly) {
 
   const incomeStatement = sum('incomeStatement');
   incomeStatement.dilutedShares = quarters[0].incomeStatement.dilutedShares;
+  // At fiscal year end the trailing twelve months are the fiscal year itself
+  if (annual[0]?.date === quarters[0].date) incomeStatement.eps ??= annual[0].incomeStatement.eps;
   const ltm = {
     date: quarters[0].date,
     period: 'LTM',

@@ -46,7 +46,7 @@ function getFinancials(ticker) {
       const value = fallback?.quarterly[0]?.incomeStatement.dilutedShares;
       if (value) financials.sharesOutstanding = { value, source: 'yahoo' };
     }
-    return { ...financials, ltm: computeLtm(financials.quarterly) };
+    return { ...financials, ltm: computeLtm(financials.quarterly, financials.annual) };
   });
 }
 
