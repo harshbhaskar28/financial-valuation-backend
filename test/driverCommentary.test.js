@@ -11,7 +11,9 @@ const { companyFacts, fakeFetch } = require('./fixtures');
 
 // dotenv may have loaded a developer's real keys when the app was required
 delete process.env.ALPHA_VANTAGE_API_KEY;
-delete process.env.ANTHROPIC_API_KEY;
+const AI_VARS = ['ANTHROPIC_API_KEY', 'GROQ_API_KEY', 'GEMINI_API_KEY', 'OPENROUTER_API_KEY', 'AI_PROVIDER'];
+const clearAiVars = () => AI_VARS.forEach(name => delete process.env[name]);
+clearAiVars();
 
 const REVENUE = 'Revenue increased $100 million or 28% in fiscal 2025, primarily driven by higher unit volumes and pricing in our core subscription products.';
 const WORKING_CAPITAL = 'Accounts receivable increased in fiscal 2025 compared to the prior year primarily due to the timing of billings to our largest enterprise customers.';
@@ -102,7 +104,7 @@ test.before(() => new Promise(resolve => {
 }));
 test.after(() => server.close());
 test.beforeEach(() => useFetch());
-test.afterEach(() => delete process.env.ANTHROPIC_API_KEY);
+test.afterEach(clearAiVars);
 
 function useFetch(...overrides) {
   cache.clear();
@@ -295,6 +297,42 @@ test('refreshed financials rewrite the same AI cache entry', async () => {
   assert.equal(aiCalls().length, 2);
   assert.deepEqual(keys(), [first]);
   assert.equal(cache.entries.get(first).value.financialsAt, body.cache.fetchedAt);
+});
+
+const chat = drivers => ({ model: 'free-model', choices: [{ message: { content: JSON.stringify({ drivers }) }, finish_reason: 'stop' }] });
+
+test('a free provider writes the commentary from a compact prompt without an Anthropic key', async () => {
+  process.env.GROQ_API_KEY = 'g';
+  useFetch([/api\.groq\.com/, () => ({ body: chat([{ key: 'revenue', commentary: 'Volume.' }]) })]);
+  const { body } = await call('/api/driver-commentary/TEST');
+  assert.deepEqual([body.mode, body.provider, body.model, body.fallback, body.label], ['ai', 'groq', 'free-model', false, null]);
+  assert.equal(driver(body, 'revenue').commentary, 'Volume.');
+  assert.equal(aiCalls().length, 0);
+  const sent = JSON.parse(fetch.calls.find(c => c.url.includes('groq')).options.body);
+  assert.ok(sent.messages[1].content.includes(REVENUE));
+  assert.ok(!sent.messages[1].content.includes(POLICY));
+
+  const task = (await call('/api/ai-analysis', { task: 'driverCommentary', ticker: 'TEST' })).body;
+  assert.deepEqual([task.provider, task.model], ['groq', 'free-model']);
+});
+
+test('a failing or unusable provider passes to the next one', async () => {
+  process.env.GROQ_API_KEY = 'g';
+  process.env.GEMINI_API_KEY = 'm';
+  process.env.ANTHROPIC_API_KEY = 'k';
+  useFetch(
+    [/api\.groq\.com/, () => ({ status: 429, body: { error: { message: 'slow down' } } })],
+    [/generativelanguage/, () => ({ body: chat([]) })],
+    anthropic({ content: [{ type: 'tool_use', input: { drivers: [{ key: 'revenue', commentary: 'Volume.', citations: [] }] } }] })
+  );
+  const { body } = await call('/api/driver-commentary/TEST');
+  assert.deepEqual([body.mode, body.provider, body.warnings], ['ai', 'anthropic', []]);
+
+  delete process.env.ANTHROPIC_API_KEY;
+  cache.clear();
+  const fallback = (await call('/api/driver-commentary/TEST')).body;
+  assert.deepEqual([fallback.mode, fallback.provider, fallback.fallback], ['filing-excerpts', 'sec-edgar', true]);
+  assert.deepEqual(fallback.warnings, ['AI commentary unavailable (AI_RATE_LIMITED); showing filing excerpts']);
 });
 
 test('AI failures and a missing key fall back to filing commentary', async () => {

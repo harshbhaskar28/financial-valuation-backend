@@ -214,4 +214,4 @@ async function runMessages(body) {
   throw errors[0];
 }
 
-module.exports = { runTask, runMessages, TASKS };
+module.exports = { runTask, runMessages, parseJson, TASKS };
