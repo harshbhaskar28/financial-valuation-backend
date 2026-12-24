@@ -100,6 +100,41 @@ test('free Q&A cites catalog entries, drops invented IDs and forwards four histo
   assert.ok(result.sourcesChecked.includes('SEC 10-K · 2025-12-31'));
 });
 
+test('Groq citation IDs are recovered when all are valid but inline markers are missing', async () => {
+  const answer = 'Subscription demand drove revenue growth.';
+  let ids;
+  setup(freeProvider((evidence, prompt) => {
+    assert.match(prompt, /each factual claim in the answer string is immediately followed by exact inline/);
+    ids = evidence.slice(0, 2).map(({ id }) => id);
+    return { answer, citationIds: [...ids, ids[0]], citedMetrics: ['Revenue'], grounded: true, ungroundedReason: null };
+  }));
+  process.env.GROQ_API_KEY = 'fake';
+  const { provider, result } = await ask('Why did revenue increase?');
+  assert.equal(provider, 'groq');
+  assert.equal(ids.length, 2);
+  assert.equal(result.grounded, true);
+  assert.equal(result.answer, `${answer} ${ids.map(id => `[${id}]`).join('')}`);
+  assert.deepEqual(result.citations.map(({ id }) => id), ids);
+});
+
+test('recovery refuses missing IDs, unknown IDs, empty answers and abstentions', async () => {
+  for (const { answer, listedIds, grounded = true } of [
+    { answer: 'Unsupported claim.', listedIds: () => [] },
+    { answer: 'Unsupported claim.', listedIds: id => [id, 'S999'] },
+    { answer: 'Unsupported claim. [S999]' },
+    { answer: '   ' },
+    { answer: 'Unsupported claim.', grounded: false }
+  ]) {
+    setup(freeProvider(([{ id }]) => ({
+      answer, citationIds: listedIds ? listedIds(id) : [id], citedMetrics: [], grounded, ungroundedReason: null
+    })));
+    process.env.GROQ_API_KEY = 'fake';
+    const { result } = await ask('What happened?');
+    assert.equal(result.grounded, false);
+    assert.deepEqual(result.citations, []);
+  }
+});
+
 test('an LLM claim with only nonexistent citations is replaced with a refusal', async () => {
   setup(freeProvider(() => ({
     answer: 'There was a secret acquisition [S999].', citationIds: ['S999'], citedMetrics: ['Acquisition'],

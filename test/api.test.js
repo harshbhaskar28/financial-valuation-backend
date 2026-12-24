@@ -395,6 +395,43 @@ for (const [variable, provider, host] of [
   });
 }
 
+test('memo prompts ground valuation in optional workspace context on Groq and Anthropic', async () => {
+  process.env.GROQ_API_KEY = 'g';
+  process.env.ANTHROPIC_API_KEY = 'a';
+  useFetch([
+    [/api\.groq\.com/, chatReply(JSON.stringify(memo))],
+    [/anthropic/, () => ({ body: { content: [{ type: 'tool_use', input: memo }] } })]
+  ]);
+  const modelContext = {
+    impliedPerShare: 40, currentPrice: 50, upsidePct: -20, activeApproaches: ['DCF'], wacc: 9.5,
+    terminalGrowth: 2.5, exitMultiple: 12
+  };
+  for (const provider of ['groq', 'anthropic']) {
+    process.env.AI_PROVIDER = provider;
+    const { status, body } = await call('/api/ai-analysis', {
+      task: 'memo', ticker: 'TEST', modelContext: { ...modelContext, ignored: 'unrelated input' }
+    });
+    assert.equal(status, 200);
+    assert.equal(body.provider, provider);
+    const prompt = JSON.parse(fetch.calls.at(-1).options.body).messages.at(-1).content;
+    const [before, context] = prompt.split('Workspace model context (JSON):\n');
+    assert.deepEqual(JSON.parse(context.split('\n')[0]), modelContext);
+    assert.match(before, /anchor valuationTakeaway on its model-implied value per share versus its current market price/);
+    assert.match(before, /Use "model-implied value", never "price target"/);
+    assert.match(before, /Do not give investment advice/);
+    assert.match(before, /Quote figures verbatim/);
+    assert.match(before, /trailing P\/E \(LTM P\/E for LTM EPS\), never forward P\/E/);
+    assert.match(prompt, /Company data \(JSON\)/);
+  }
+
+  for (const emptyContext of [undefined, {}, { impliedPerShare: '40', activeApproaches: [null] }]) {
+    const { status } = await call('/api/ai-analysis', { task: 'memo', ticker: 'TEST', modelContext: emptyContext });
+    assert.equal(status, 200);
+    const prompt = JSON.parse(fetch.calls.at(-1).options.body).messages.at(-1).content;
+    assert.doesNotMatch(prompt, /Workspace model context \(JSON\)/);
+  }
+});
+
 test('providers are tried in order, and AI_PROVIDER moves one to the front', async () => {
   process.env.ANTHROPIC_API_KEY = 'a';
   process.env.GROQ_API_KEY = 'g';
