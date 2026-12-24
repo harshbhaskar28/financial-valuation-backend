@@ -5,6 +5,9 @@ delete process.env.ALPHA_VANTAGE_API_KEY;
 delete process.env.ANTHROPIC_API_KEY;
 delete process.env.CACHE_DIR;
 
+const AI_VARS = ['ANTHROPIC_API_KEY', 'GROQ_API_KEY', 'GEMINI_API_KEY', 'OPENROUTER_API_KEY', 'AI_PROVIDER'];
+const clearAiVars = () => AI_VARS.forEach(name => delete process.env[name]);
+
 const app = require('../server');
 const { setFetch } = require('../src/http');
 const { cache } = require('../src/cache');
@@ -12,7 +15,7 @@ const { fakeFetch } = require('./fixtures');
 
 // dotenv may have loaded a developer's real keys when the app was required
 delete process.env.ALPHA_VANTAGE_API_KEY;
-delete process.env.ANTHROPIC_API_KEY;
+clearAiVars();
 
 let server;
 let base;
@@ -28,7 +31,7 @@ test.after(() => server.close());
 test.beforeEach(() => useFetch());
 test.afterEach(() => {
   delete process.env.ALPHA_VANTAGE_API_KEY;
-  delete process.env.ANTHROPIC_API_KEY;
+  clearAiVars();
 });
 
 function useFetch(overrides) {
@@ -163,7 +166,7 @@ test('macro walks the source chain down to a flagged static rate', async () => {
 });
 
 test('AI endpoint returns 503 without a key', async () => {
-  for (const body of [{ task: 'memo', ticker: 'TEST' }, { messages: [] }]) {
+  for (const body of [{ task: 'scenarios', ticker: 'TEST' }, { messages: [] }]) {
     const response = await call('/api/ai-analysis', body);
     assert.equal(response.status, 503);
     assert.equal(response.body.code, 'AI_NOT_CONFIGURED');
@@ -212,7 +215,7 @@ test('Anthropic errors are never returned as success', async () => {
   ];
   for (const [upstream, type, message, status, code] of cases) {
     useFetch([[/anthropic/, () => ({ status: upstream, body: { type: 'error', error: { type, message } } })]]);
-    for (const request of [{ task: 'memo', ticker: 'TEST' }, { messages: [] }]) {
+    for (const request of [{ task: 'scenarios', ticker: 'TEST' }, { messages: [] }]) {
       const response = await call('/api/ai-analysis', request);
       assert.equal(response.status, status);
       assert.deepEqual(response.body, { error: message, code, details: { provider: 'anthropic', upstreamStatus: upstream, type } });
@@ -309,4 +312,135 @@ test('a partial refresh does not replace complete cached statements', async t =>
     assert.equal(body.financials.annual[0].incomeStatement.revenue, 9);
     assert.deepEqual(body.financials.missingStatements, []);
   }
+});
+
+const memo = {
+  summary: 's', bullThesis: ['b'], bearThesis: ['c'], moat: 'm', risks: ['r'], valuationTakeaway: 'v'
+};
+const chatReply = content => () => ({ body: { model: 'free-model', choices: [{ message: { content }, finish_reason: 'stop' }] } });
+const creditError = () => ({
+  status: 400,
+  body: { type: 'error', error: { type: 'invalid_request_error', message: 'Your credit balance is too low' } }
+});
+
+test('company exposes analyst consensus targets and caches them', async () => {
+  const { body } = await call('/api/company/TEST');
+  assert.deepEqual(body.analystConsensus, {
+    mean: 60, median: 62, high: 75, low: 40, analystCount: 12, currency: 'USD', source: 'yahoo'
+  });
+  assert.equal(body.cache.analystConsensus.hit, false);
+  const request = fetch.calls.find(c => c.url.includes('quoteSummary'));
+  assert.match(request.url, /crumb=crumb/);
+  assert.equal(request.options.headers.Cookie, 'A3=cookie');
+  assert.equal((await call('/api/company/TEST')).body.cache.analystConsensus.hit, true);
+});
+
+test('an expired Yahoo crumb is renewed once', async () => {
+  let attempts = 0;
+  useFetch([[/quoteSummary/, () => (attempts++
+    ? { body: { quoteSummary: { result: [{ financialData: { targetMeanPrice: { raw: 55 } } }] } } }
+    : { status: 401 })]]);
+  const { body } = await call('/api/company/TEST');
+  assert.equal(body.analystConsensus.mean, 55);
+  assert.equal(body.analystConsensus.analystCount, null);
+  assert.equal(attempts, 2);
+});
+
+test('analyst targets fall back to the Alpha Vantage mean, else null with a warning', async () => {
+  useFetch([[/quoteSummary/, () => ({ status: 500 })]]);
+  const missing = (await call('/api/company/TEST')).body;
+  assert.equal(missing.analystConsensus, null);
+  assert.ok(missing.warnings.includes('Analyst price targets unavailable'));
+
+  process.env.ALPHA_VANTAGE_API_KEY = 'k';
+  useFetch([
+    [/quoteSummary/, () => ({ status: 500 })],
+    [/OVERVIEW/, () => ({ body: { Name: 'Test Co', AnalystTargetPrice: '57.5' } })],
+    [/alphavantage/, () => ({ body: {} })]
+  ]);
+  assert.deepEqual((await call('/api/company/TEST')).body.analystConsensus, {
+    mean: 57.5, median: null, high: null, low: null, analystCount: null, currency: 'USD', source: 'alpha-vantage'
+  });
+});
+
+for (const [variable, provider, host] of [
+  ['GROQ_API_KEY', 'groq', 'api.groq.com'],
+  ['GEMINI_API_KEY', 'gemini', 'generativelanguage.googleapis.com'],
+  ['OPENROUTER_API_KEY', 'openrouter', 'openrouter.ai']
+]) {
+  test(`${provider} answers structured tasks and raw messages`, async () => {
+    process.env[variable] = 'free-key';
+    useFetch([[/chat\/completions/, chatReply(`\`\`\`json\n${JSON.stringify(memo)}\n\`\`\``)]]);
+    const task = (await call('/api/ai-analysis', { task: 'memo', ticker: 'TEST', model: 'claude-x' })).body;
+    assert.deepEqual([task.provider, task.model, task.fallback], [provider, 'free-model', undefined]);
+    assert.deepEqual(task.result, memo);
+    const sent = fetch.calls.at(-1);
+    assert.equal(new URL(sent.url).host, host);
+    assert.equal(sent.options.headers.Authorization, 'Bearer free-key');
+    assert.notEqual(JSON.parse(sent.options.body).model, 'claude-x');
+
+    const raw = await call('/api/ai-analysis', {
+      model: 'claude-x', max_tokens: 1000, system: 'sys', messages: [{ role: 'user', content: [{ type: 'text', text: 'q' }] }]
+    });
+    assert.equal(raw.body.provider, provider);
+    assert.equal(raw.body.content[0].type, 'text');
+    assert.deepEqual(JSON.parse(fetch.calls.at(-1).options.body).messages, [
+      { role: 'system', content: 'sys' }, { role: 'user', content: 'q' }
+    ]);
+  });
+}
+
+test('providers are tried in order, and AI_PROVIDER moves one to the front', async () => {
+  process.env.ANTHROPIC_API_KEY = 'a';
+  process.env.GROQ_API_KEY = 'g';
+  process.env.GEMINI_API_KEY = 'm';
+  useFetch([
+    [/api\.groq\.com/, () => ({ status: 429, body: { error: { message: 'slow down, check billing' } } })],
+    [/generativelanguage/, chatReply(JSON.stringify(memo))],
+    [/anthropic/, () => ({ body: { content: [{ type: 'tool_use', input: memo }] } })]
+  ]);
+  assert.equal((await call('/api/ai-analysis', { task: 'memo', ticker: 'TEST' })).body.provider, 'gemini');
+  process.env.AI_PROVIDER = 'anthropic';
+  assert.equal((await call('/api/ai-analysis', { task: 'memo', ticker: 'TEST' })).body.provider, 'anthropic');
+});
+
+test('memo and qa fall back to a labeled local summary without any key', async () => {
+  const { status, body } = await call('/api/ai-analysis', { task: 'memo', ticker: 'TEST' });
+  assert.equal(status, 200);
+  assert.deepEqual([body.provider, body.fallback], ['local', true]);
+  assert.equal(body.fallbackReasons[0].code, 'AI_NOT_CONFIGURED');
+  assert.match(body.result.summary, /not AI-generated.*revenue USD 460/);
+  assert.match(body.result.valuationTakeaway, /USD 60\.00, 20\.0% versus the current price of USD 50\.00/);
+  assert.match(body.result.valuationTakeaway, /12 analysts/);
+  for (const key of ['bullThesis', 'bearThesis', 'risks']) assert.ok(body.result[key].length);
+
+  const answer = (await call('/api/ai-analysis', { task: 'qa', ticker: 'TEST', question: 'Why?' })).body;
+  assert.match(answer.result.answer, /question was not interpreted/);
+  assert.ok(answer.result.citedMetrics.length);
+  assert.equal(fetch.calls.filter(c => /anthropic|chat\/completions/.test(c.url)).length, 0);
+});
+
+test('the local summary reports why every configured provider failed', async () => {
+  process.env.ANTHROPIC_API_KEY = 'a';
+  process.env.GROQ_API_KEY = 'g';
+  process.env.OPENROUTER_API_KEY = 'o';
+  useFetch([
+    [/anthropic/, creditError],
+    [/api\.groq\.com/, chatReply('{"summary":"incomplete"}')],
+    [/openrouter/, url => { throw new Error(`failed ${url} o`); }]
+  ]);
+  const { body } = await call('/api/ai-analysis', { task: 'memo', ticker: 'TEST' });
+  assert.equal(body.provider, 'local');
+  assert.deepEqual(body.fallbackReasons.map(r => [r.provider, r.code]), [
+    ['groq', 'AI_UPSTREAM_ERROR'], ['openrouter', 'UPSTREAM_ERROR'], ['anthropic', 'AI_BILLING_ERROR']
+  ]);
+});
+
+test('the local summary copes with missing statements, quote and targets', async () => {
+  useFetch([[/companyfacts|fundamentals-timeseries|quoteSummary/, () => ({ status: 500 })]]);
+  const { status, body } = await call('/api/ai-analysis', { task: 'memo', ticker: 'TEST' });
+  assert.equal(status, 200);
+  assert.match(body.result.summary, /financial statements are unavailable/);
+  assert.match(body.result.valuationTakeaway, /targets are unavailable/);
+  assert.doesNotMatch(JSON.stringify(body.result), /undefined|NaN/);
 });

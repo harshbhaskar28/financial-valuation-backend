@@ -1,4 +1,4 @@
-const { getJson } = require('../http');
+const { getJson, getText, fetchRaw } = require('../http');
 const { buildPeriod } = require('../statements');
 
 const BASE = 'https://query1.finance.yahoo.com';
@@ -86,6 +86,51 @@ async function search(query, limit = 10) {
 async function getRecommended(ticker) {
   const data = await getJson(`${BASE}/v6/finance/recommendationsbysymbol/${symbolFor(ticker)}`, options);
   return (data?.finance?.result?.[0]?.recommendedSymbols || []).map(r => r.symbol);
+}
+
+// quoteSummary rejects requests without a session cookie and the matching crumb
+let session = null;
+
+async function openSession() {
+  // fc.yahoo.com answers 404 but still sets the cookie
+  const response = await fetchRaw('https://fc.yahoo.com', { ...options, timeout: 10000 });
+  const cookie = response.headers?.get('set-cookie')?.split(';')[0];
+  if (!cookie) throw new Error('Yahoo did not set a session cookie');
+  const headers = { ...options.headers, Cookie: cookie };
+  const crumb = (await getText(`${BASE}/v1/test/getcrumb`, { headers })).trim();
+  return { headers, crumb };
+}
+
+async function quoteSummary(ticker, module) {
+  for (let attempt = 0; ; attempt++) {
+    const current = session ??= openSession();
+    try {
+      const { headers, crumb } = await current;
+      const data = await getJson(
+        `${BASE}/v10/finance/quoteSummary/${symbolFor(ticker)}?modules=${module}&crumb=${encodeURIComponent(crumb)}`,
+        { headers }
+      );
+      return data?.quoteSummary?.result?.[0]?.[module] || null;
+    } catch (error) {
+      if (error.status === 404 || error.status === 429) throw error;
+      // The crumb may have expired
+      if (session === current) session = null;
+      if (attempt) throw error;
+    }
+  }
+}
+
+async function getAnalystTargets(ticker) {
+  const data = await quoteSummary(ticker, 'financialData');
+  const mean = data?.targetMeanPrice?.raw;
+  if (!mean) return null;
+  return {
+    mean,
+    median: data.targetMedianPrice?.raw ?? null,
+    high: data.targetHighPrice?.raw ?? null,
+    low: data.targetLowPrice?.raw ?? null,
+    analystCount: data.numberOfAnalystOpinions?.raw ?? null
+  };
 }
 
 const FIELDS = {
@@ -177,4 +222,4 @@ async function getFinancials(ticker) {
   };
 }
 
-module.exports = { getQuote, getBeta, computeBeta, getSplits, search, getRecommended, getFinancials, parseTimeseries };
+module.exports = { getAnalystTargets, getQuote, getBeta, computeBeta, getSplits, search, getRecommended, getFinancials, parseTimeseries };

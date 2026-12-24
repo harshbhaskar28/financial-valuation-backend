@@ -69,12 +69,25 @@ function getProfile(ticker) {
       description: overview?.description || null,
       cik: filer?.cik || null,
       beta: overview?.beta ?? beta,
+      analystTargetPrice: overview?.analystTargetPrice ?? null,
       marketCap: overview?.marketCap ?? null,
       sharesOutstanding: overview?.sharesOutstanding ?? null,
       fiftyTwoWeekHigh: overview?.fiftyTwoWeekHigh ?? null,
       fiftyTwoWeekLow: overview?.fiftyTwoWeekLow ?? null
     };
   });
+}
+
+function getAnalystTargets(ticker) {
+  return cache.wrap(`targets:${ticker}`, TTL.targets, () => yahoo.getAnalystTargets(ticker));
+}
+
+// Alpha Vantage publishes only the mean target, so it backs up Yahoo for that figure alone
+function buildConsensus(targets, profile, currency) {
+  const fallback = profile?.analystTargetPrice;
+  if (targets) return { ...targets, currency, source: 'yahoo' };
+  if (!fallback) return null;
+  return { mean: fallback, median: null, high: null, low: null, analystCount: null, currency, source: 'alpha-vantage' };
 }
 
 // The cover-page count misses share classes for some filers, so it must agree with diluted shares
@@ -120,7 +133,10 @@ function buildQuote(quote, profile, financials) {
 }
 
 async function getCompany(ticker) {
-  const parts = await Promise.allSettled([getQuote(ticker), getProfile(ticker), getFinancials(ticker)]);
+  const [targets, parts] = await Promise.all([
+    optional(getAnalystTargets(ticker)),
+    Promise.allSettled([getQuote(ticker), getProfile(ticker), getFinancials(ticker)])
+  ]);
   const [quote, profile, financials] = parts.map(p => (p.status === 'fulfilled' ? p.value : null));
 
   if (!quote && !financials) {
@@ -143,8 +159,11 @@ async function getCompany(ticker) {
   const market = buildQuote(quote?.value, profile?.value, data);
   if (market.price && !market.sharesOutstanding) warnings.push('Shares outstanding unavailable');
   else if (market.marketCap && data && !market.enterpriseValue) warnings.push('Enterprise value not computed: lender, or debt or cash not reported');
+  const analystConsensus = buildConsensus(targets?.value, profile?.value, market.currency);
+  if (!analystConsensus) warnings.push('Analyst price targets unavailable');
   return {
     ticker,
+    analystConsensus,
     profile: {
       name: profile?.value.name || quote?.value.name || ticker,
       exchange: profile?.value.exchange || quote?.value.exchange || null,
@@ -166,7 +185,8 @@ async function getCompany(ticker) {
     cache: {
       quote: quote?.meta ?? null,
       profile: profile?.meta ?? null,
-      financials: financials?.meta ?? null
+      financials: financials?.meta ?? null,
+      analystConsensus: targets?.meta ?? null
     }
   };
 }

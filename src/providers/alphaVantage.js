@@ -101,6 +101,7 @@ async function getOverview(symbol) {
     marketCap: num(data.MarketCapitalization),
     sharesOutstanding: num(data.SharesOutstanding),
     beta: num(data.Beta),
+    analystTargetPrice: num(data.AnalystTargetPrice),
     fiftyTwoWeekHigh: num(data['52WeekHigh']),
     fiftyTwoWeekLow: num(data['52WeekLow'])
   };
