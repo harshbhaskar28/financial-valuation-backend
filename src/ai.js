@@ -47,6 +47,7 @@ async function callAnthropic(body) {
     throw new ApiError(503, 'AI_NOT_CONFIGURED', 'AI analysis is unavailable: ANTHROPIC_API_KEY is not set');
   }
   let response;
+  let data;
   try {
     response = await fetchRaw('https://api.anthropic.com/v1/messages', {
       method: 'POST',
@@ -58,10 +59,25 @@ async function callAnthropic(body) {
       },
       body: JSON.stringify(body)
     });
-    return { status: response.status, data: await response.json() };
+    data = await response.json();
   } catch {
     throw new ApiError(502, 'UPSTREAM_ERROR', 'Could not get a response from Anthropic');
   }
+  if (!response.ok || data.type === 'error') throw anthropicError(response.status, data.error);
+  return data;
+}
+
+// Auth failures are a server misconfiguration, so they are not reported as the caller's 401
+function anthropicError(upstreamStatus, { type = null, message = 'Anthropic request failed' } = {}) {
+  let status = 502;
+  let code = 'AI_UPSTREAM_ERROR';
+  if (upstreamStatus === 401 || upstreamStatus === 403) code = 'AI_AUTH_ERROR';
+  else if (upstreamStatus === 402 || type === 'billing_error' || /credit balance|billing/i.test(message)) [status, code] = [402, 'AI_BILLING_ERROR'];
+  else if (upstreamStatus === 429) [status, code] = [429, 'AI_RATE_LIMITED'];
+  else if (upstreamStatus === 400 || upstreamStatus === 413) [status, code] = [upstreamStatus, 'AI_INVALID_REQUEST'];
+  const error = new ApiError(status, code, message);
+  error.details = { provider: 'anthropic', upstreamStatus, type };
+  return error;
 }
 
 function summarize(company) {
@@ -94,7 +110,7 @@ async function runTask({ task, ticker, question, model }) {
   ].filter(Boolean).join('\n');
   const usedModel = model || process.env.ANTHROPIC_MODEL || DEFAULT_MODEL;
 
-  const { status, data } = await callAnthropic({
+  const data = await callAnthropic({
     model: usedModel,
     max_tokens: 4000,
     system: 'You are an equity research analyst. Base every figure on the supplied data.',
@@ -107,11 +123,10 @@ async function runTask({ task, ticker, question, model }) {
   });
 
   const result = data.content?.find(block => block.type === 'tool_use')?.input;
-  if (status >= 400 || !result || data.stop_reason === 'max_tokens') {
-    const message = data.error?.message || 'Anthropic returned no structured result';
-    throw new ApiError(status === 429 ? 429 : 502, 'AI_UPSTREAM_ERROR', message);
+  if (!result || data.stop_reason === 'max_tokens') {
+    throw new ApiError(502, 'AI_UPSTREAM_ERROR', 'Anthropic returned no structured result');
   }
-  return { task, ticker: symbol, model: usedModel, result };
+  return { task, ticker: symbol, provider: 'anthropic', model: usedModel, result };
 }
 
 module.exports = { runTask, callAnthropic, TASKS };

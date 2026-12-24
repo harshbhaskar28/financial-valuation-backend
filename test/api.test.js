@@ -88,11 +88,13 @@ test('legacy statement endpoints keep their array shape', async () => {
   assert.equal(income[0].date, '2025-12-31');
   assert.equal(income[0].revenue, 460);
   assert.equal(income[0].sellingGeneralAndAdministrativeExpenses, 40);
-  assert.equal(income[0].researchAndDevelopmentExpenses, 0);
+  assert.equal(income[0].researchAndDevelopmentExpenses, null);
+  assert.ok(income[0].missingFields.includes('researchAndDevelopmentExpenses'));
   assert.equal(income[0].operatingIncome, 110);
   const balance = (await call('/api/balance-sheet/TEST')).body[0];
   assert.equal(balance.cashAndCashEquivalents, 55);
-  assert.equal(balance.totalCurrentAssets, 0);
+  assert.equal(balance.totalCurrentAssets, null);
+  assert.equal(balance.dataAvailable, true);
   const cash = (await call('/api/cash-flow/TEST')).body[0];
   assert.deepEqual([cash.operatingCashFlow, cash.capitalExpenditure, cash.freeCashFlow], [132, 32, 100]);
 });
@@ -191,16 +193,61 @@ test('AI tasks return the structured tool result', async () => {
   const { body } = await call('/api/ai-analysis', { task: 'qa', ticker: 'test', question: 'Growing?' });
   assert.deepEqual(body.result, { answer: 'yes', citedMetrics: [] });
   assert.equal(body.ticker, 'TEST');
+  assert.equal(body.provider, 'anthropic');
   const sent = JSON.parse(fetch.calls.at(-1).options.body);
   assert.equal(sent.tool_choice.name, 'submit_analysis');
   assert.match(sent.messages[0].content, /Growing\?/);
 });
 
-test('AI upstream errors become 502', async () => {
+test('Anthropic errors are never returned as success', async () => {
   process.env.ANTHROPIC_API_KEY = 'k';
-  useFetch([[/anthropic/, () => ({ status: 401, body: { error: { message: 'bad key' } } })]]);
-  const { status, body } = await call('/api/ai-analysis', { task: 'memo', ticker: 'TEST' });
-  assert.deepEqual([status, body.code], [502, 'AI_UPSTREAM_ERROR']);
+  const cases = [
+    [401, 'authentication_error', 'invalid x-api-key', 502, 'AI_AUTH_ERROR'],
+    [403, 'permission_error', 'forbidden', 502, 'AI_AUTH_ERROR'],
+    [400, 'invalid_request_error', 'Your credit balance is too low', 402, 'AI_BILLING_ERROR'],
+    [402, 'billing_error', 'payment required', 402, 'AI_BILLING_ERROR'],
+    [429, 'rate_limit_error', 'slow down', 429, 'AI_RATE_LIMITED'],
+    [400, 'invalid_request_error', 'max_tokens required', 400, 'AI_INVALID_REQUEST'],
+    [529, 'overloaded_error', 'overloaded', 502, 'AI_UPSTREAM_ERROR']
+  ];
+  for (const [upstream, type, message, status, code] of cases) {
+    useFetch([[/anthropic/, () => ({ status: upstream, body: { type: 'error', error: { type, message } } })]]);
+    for (const request of [{ task: 'memo', ticker: 'TEST' }, { messages: [] }]) {
+      const response = await call('/api/ai-analysis', request);
+      assert.equal(response.status, status);
+      assert.deepEqual(response.body, { error: message, code, details: { provider: 'anthropic', upstreamStatus: upstream, type } });
+    }
+  }
+});
+
+for (const [name, tags] of Object.entries({
+  balanceSheet: ['CashAndCashEquivalentsAtCarryingValue', 'LongTermDebtNoncurrent', 'LongTermDebtCurrent', 'CommercialPaper', 'StockholdersEquity'],
+  cashFlow: ['NetCashProvidedByUsedInOperatingActivities', 'PaymentsToAcquirePropertyPlantAndEquipment']
+})) {
+  test(`a missing ${name} is flagged instead of zero-filled`, async () => {
+    const facts = require('./fixtures').companyFacts();
+    for (const tag of tags) delete facts.facts['us-gaap'][tag];
+    useFetch([[/companyfacts/, () => ({ body: facts })]]);
+
+    const { body } = await call('/api/company/TEST');
+    assert.deepEqual(body.financials.missingStatements, [name]);
+    assert.deepEqual(body.financials.ltm.missingStatements, [name]);
+    assert.deepEqual(body.financials.annual[0].missingStatements, [name]);
+    assert.ok(body.warnings.includes(`Missing statements: ${name}`));
+
+    const endpoint = name === 'balanceSheet' ? 'balance-sheet' : 'cash-flow';
+    const [row] = (await call(`/api/${endpoint}/TEST`)).body;
+    assert.equal(row.dataAvailable, false);
+    assert.equal(row[name === 'balanceSheet' ? 'totalDebt' : 'freeCashFlow'], null);
+  });
+}
+
+test('reported zeros stay zero', async () => {
+  const facts = require('./fixtures').companyFacts();
+  for (const fact of facts.facts['us-gaap'].PaymentsToAcquirePropertyPlantAndEquipment.units.USD) fact.val = 0;
+  useFetch([[/companyfacts/, () => ({ body: facts })]]);
+  const [row] = (await call('/api/cash-flow/TEST')).body;
+  assert.deepEqual([row.capitalExpenditure, row.dataAvailable], [0, true]);
 });
 
 test('share count falls back to Yahoo when EDGAR has no consolidated figure', async () => {

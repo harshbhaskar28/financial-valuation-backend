@@ -21,6 +21,10 @@ const isNumber = value => typeof value === 'number' && Number.isFinite(value);
 const add = (...values) => (values.some(isNumber) ? values.filter(isNumber).reduce((a, b) => a + b, 0) : null);
 const subtract = (a, b) => (isNumber(a) && isNumber(b) ? a - b : null);
 
+// D&A is often copied from the income statement, so it does not show a cash flow statement exists
+const missingStatements = period => Object.keys(SECTIONS).filter(section => Object.entries(period[section])
+  .every(([field, value]) => value === null || (section === 'cashFlow' && field === 'depreciationAndAmortization')));
+
 // Builds one period from a flat map of raw values, deriving what the source left out
 function buildPeriod(date, period, raw) {
   const v = { ...raw };
@@ -44,6 +48,7 @@ function buildPeriod(date, period, raw) {
   for (const [section, fields] of Object.entries(SECTIONS)) {
     result[section] = Object.fromEntries(fields.map(f => [f, isNumber(v[f]) ? v[f] : null]));
   }
+  result.missingStatements = missingStatements(result);
   return result;
 }
 
@@ -61,13 +66,18 @@ function computeLtm(quarterly) {
 
   const incomeStatement = sum('incomeStatement');
   incomeStatement.dilutedShares = quarters[0].incomeStatement.dilutedShares;
-  return {
+  const ltm = {
     date: quarters[0].date,
     period: 'LTM',
     incomeStatement,
     balanceSheet: { ...quarters[0].balanceSheet },
     cashFlow: sum('cashFlow')
   };
+  return { ...ltm, missingStatements: missingStatements(ltm) };
 }
 
-module.exports = { SECTIONS, buildPeriod, computeLtm, isNumber, add, subtract };
+// Statements with no data in any period
+const absentStatements = periods => Object.keys(SECTIONS)
+  .filter(section => periods.every(p => p.missingStatements.includes(section)));
+
+module.exports = { SECTIONS, absentStatements, buildPeriod, computeLtm, isNumber, add, subtract };

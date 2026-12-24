@@ -56,13 +56,18 @@ app.get('/api/macro', async (req, res) => {
   res.json({ ...value, cache: meta });
 });
 
-// Legacy FMP-style arrays: newest first, five years, missing values as 0
+// Legacy FMP-style arrays: newest first, five years, unreported values as null
 const legacyStatement = (section, pick) => async (req, res) => {
   const { value } = await getFinancials(normalizeTicker(req.params.ticker));
-  res.json(value.annual.slice(0, 5).map(period => ({
-    date: period.date,
-    ...Object.fromEntries(Object.entries(pick(period[section])).map(([key, v]) => [key, v ?? 0]))
-  })));
+  res.json(value.annual.slice(0, 5).map(period => {
+    const fields = pick(period[section]);
+    return {
+      date: period.date,
+      ...fields,
+      dataAvailable: !period.missingStatements.includes(section),
+      missingFields: Object.keys(fields).filter(key => fields[key] === null)
+    };
+  }));
 };
 
 app.get('/api/income-statement/:ticker', legacyStatement('incomeStatement', s => ({ ...s, operatingIncome: s.ebit })));
@@ -84,7 +89,7 @@ app.get('/api/profile/:ticker', async (req, res) => {
     price: market.price,
     industry: info?.industry ?? null,
     sector: info?.sector ?? null,
-    mktCap: market.marketCap ?? 0,
+    mktCap: market.marketCap,
     beta: market.beta,
     sharesOutstanding: market.sharesOutstanding,
     fiftyTwoWeekHigh: market.fiftyTwoWeekHigh,
@@ -97,8 +102,7 @@ app.get('/api/profile/:ticker', async (req, res) => {
 app.post('/api/ai-analysis', async (req, res) => {
   const body = req.body || {};
   if (body.messages) {
-    const { status, data } = await callAnthropic(body);
-    return res.status(status).json(data);
+    return res.json(await callAnthropic(body));
   }
   res.json(await runTask(body));
 });
@@ -113,7 +117,8 @@ app.use((error, req, res, next) => {
   if (status === 500) console.error(error);
   res.status(status).json({
     error: status === 500 ? 'Internal server error' : error.message,
-    code: error.code || (status === 500 ? 'INTERNAL_ERROR' : 'INVALID_REQUEST')
+    code: error.code || (status === 500 ? 'INTERNAL_ERROR' : 'INVALID_REQUEST'),
+    ...(error.details && { details: error.details })
   });
 });
 

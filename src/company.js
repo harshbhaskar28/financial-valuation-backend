@@ -1,7 +1,7 @@
 const { cache, TTL } = require('./cache');
 const { ApiError } = require('./errors');
 const { firstSuccessful } = require('./http');
-const { computeLtm, isNumber } = require('./statements');
+const { computeLtm, isNumber, absentStatements, SECTIONS } = require('./statements');
 const alphaVantage = require('./providers/alphaVantage');
 const sec = require('./providers/sec');
 const yahoo = require('./providers/yahoo');
@@ -120,6 +120,8 @@ async function getCompany(ticker) {
   }
 
   const data = financials?.value;
+  const missingStatements = data ? absentStatements([...data.annual, ...data.quarterly]) : Object.keys(SECTIONS);
+  if (data && missingStatements.length) warnings.push(`Missing statements: ${missingStatements.join(', ')}`);
   const market = buildQuote(quote?.value, profile?.value, data);
   if (market.price && !market.sharesOutstanding) warnings.push('Shares outstanding unavailable');
   else if (market.marketCap && data && !market.enterpriseValue) warnings.push('Enterprise value not computed: lender, or debt or cash not reported');
@@ -137,6 +139,7 @@ async function getCompany(ticker) {
     financials: {
       source: data?.source ?? null,
       currency: data?.currency ?? null,
+      missingStatements,
       annual: data?.annual ?? [],
       quarterly: data?.quarterly ?? [],
       ltm: data?.ltm ?? null
