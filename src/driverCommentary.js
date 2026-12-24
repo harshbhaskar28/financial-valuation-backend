@@ -145,8 +145,7 @@ function compare(key, current, prior) {
     current: now,
     prior: before,
     change,
-    // A percentage of a zero or negative base misleads
-    changePct: unitOf(key) === 'USD' && isNumber(change) && before > 0 ? (change / before) * 100 : null
+    changePct: unitOf(key) === 'USD' && isNumber(change) && before > 0 && now >= 0 ? (change / before) * 100 : null
   };
 }
 
