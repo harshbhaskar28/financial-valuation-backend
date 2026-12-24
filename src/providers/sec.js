@@ -169,13 +169,12 @@ function parseCompanyFacts(payload, { splits = [], maxAnnual = 10, maxQuarterly 
       ?? (isNumber(raw.longTermDebtTotal) ? subtract(raw.longTermDebtTotal, raw.longTermDebtCurrent ?? 0) : null);
     raw.totalLiabilities ??= subtract(subtract(raw.liabilitiesAndEquity, raw.totalEquity), raw.minorityInterest ?? 0);
 
-    if (period === 'FY') {
-      raw.eps = perShareValue('eps', end, [isYear]);
-      raw.dilutedShares = perShareValue('dilutedShares', end, [isYear]);
-    } else {
-      raw.eps = perShareValue('eps', end, [isQuarter]);
-      raw.dilutedShares = perShareValue('dilutedShares', end, [isQuarter, f => f.start]);
-    }
+    const samePeriod = period === 'FY' ? isYear : isQuarter;
+    raw.eps = perShareValue('eps', end, [samePeriod]);
+    const averageShares = perShareValue('dilutedShares', end, [samePeriod]);
+    raw.sharesArePeriodAverage = averageShares !== null;
+    raw.dilutedShares = averageShares
+      ?? (period === 'FY' ? null : perShareValue('dilutedShares', end, [f => f.start]));
     return buildPeriod(end, period === 'FY' ? 'FY' : 'Q', raw);
   };
 

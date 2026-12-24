@@ -147,6 +147,7 @@ function parseTimeseries(results, prefix) {
     for (const [field, keys] of Object.entries(FIELDS)) {
       raw[field] = keys.map(k => row[k]).find(v => v !== undefined) ?? null;
     }
+    raw.sharesArePeriodAverage = row.DilutedAverageShares !== undefined;
     for (const field of OUTFLOWS) {
       if (raw[field] !== null) raw[field] = Math.abs(raw[field]);
     }

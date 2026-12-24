@@ -66,7 +66,8 @@ test('SEC facts derive Q4 and discrete quarterly cash flow', () => {
 });
 
 test('LTM sums flows and takes the latest balance sheet', () => {
-  const ltm = computeLtm(parseCompanyFacts(companyFacts(), { now }).quarterly);
+  const { quarterly, annual } = parseCompanyFacts(companyFacts(), { now });
+  const ltm = computeLtm(quarterly, annual);
   assert.equal(ltm.period, 'LTM');
   assert.equal(ltm.incomeStatement.revenue, 460);
   assert.equal(ltm.incomeStatement.eps.toFixed(2), '0.78');
@@ -153,4 +154,31 @@ test('market values are withheld when they would be wrong', () => {
 test('Alpha Vantage reported total debt wins over a component sum', () => {
   assert.equal(mapReport({}, { longTermDebt: '80', shortLongTermDebtTotal: '100' }).totalDebt, 100);
   assert.equal(mapReport({}, { shortTermDebt: '20', longTermDebt: '80', shortLongTermDebtTotal: 'None' }).totalDebt, 100);
+});
+
+test('EPS is only derived from period-average diluted shares', () => {
+  const eps = extra => buildPeriod('2025-12-31', 'FY', { netIncome: 100, dilutedShares: 50, ...extra }).incomeStatement.eps;
+  assert.equal(eps(), null);
+  assert.equal(eps({ sharesArePeriodAverage: true }), 2);
+  assert.equal(mapReport({ netIncome: '100' }, { commonStockSharesOutstanding: '50' }).sharesArePeriodAverage, undefined);
+});
+
+test('LTM EPS rolls the fiscal year forward when a quarter has no EPS', () => {
+  const period = (date, eps) => buildPeriod(date, 'Q', { eps, netIncome: 1 });
+  const quarterly = [
+    period('2026-03-31', 3), period('2025-12-31', null), period('2025-09-30', 2),
+    period('2025-06-30', 2), period('2025-03-31', 1)
+  ];
+  assert.equal(computeLtm(quarterly, [period('2025-12-31', 8)]).incomeStatement.eps, 10);
+  assert.equal(computeLtm(quarterly).incomeStatement.eps, null);
+});
+
+test('a Q4 with only a full-year share average gets no derived EPS', () => {
+  const facts = companyFacts();
+  const shares = facts.facts['us-gaap'].WeightedAverageNumberOfDilutedSharesOutstanding.units.shares;
+  shares.splice(shares.findIndex(f => f.start === '2025-10-01'), 1);
+  shares.find(f => f.form === '10-K').end = '2025-12-31';
+  const { quarterly, annual } = parseCompanyFacts(facts, { now });
+  assert.equal(quarterly[0].incomeStatement.eps, null);
+  assert.equal(computeLtm(quarterly, annual).incomeStatement.eps, annual[0].incomeStatement.eps);
 });

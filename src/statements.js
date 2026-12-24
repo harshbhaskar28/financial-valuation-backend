@@ -37,7 +37,7 @@ function buildPeriod(date, period, raw) {
   if (!isNumber(v.ebitda) && isNumber(v.ebit) && isNumber(v.depreciationAndAmortization)) {
     v.ebitda = v.ebit + v.depreciationAndAmortization;
   }
-  if (!isNumber(v.eps) && isNumber(v.netIncome) && v.dilutedShares > 0) {
+  if (!isNumber(v.eps) && v.sharesArePeriodAverage && isNumber(v.netIncome) && v.dilutedShares > 0) {
     v.eps = v.netIncome / v.dilutedShares;
   }
   v.totalDebt ??= add(v.shortTermDebt, v.longTermDebt);
@@ -52,8 +52,18 @@ function buildPeriod(date, period, raw) {
   return result;
 }
 
+// Latest fiscal year plus the quarters reported since, less the same quarters a year earlier
+function rollForwardEps(quarterly, year) {
+  if (!year) return null;
+  const since = quarterly.filter(q => q.date > year.date).length;
+  if (since > 3 || (!since && quarterly[0].date !== year.date)) return null;
+  const values = [year, ...quarterly.slice(0, since), ...quarterly.slice(4, 4 + since)].map(p => p.incomeStatement.eps);
+  if (values.length !== 1 + 2 * since || !values.every(isNumber)) return null;
+  return values.reduce((total, eps, i) => total + (i > since ? -eps : eps), 0);
+}
+
 // Trailing twelve months from the four latest consecutive quarters (newest first)
-function computeLtm(quarterly) {
+function computeLtm(quarterly, annual = []) {
   const quarters = quarterly.slice(0, 4);
   if (quarters.length < 4) return null;
   const span = (Date.parse(quarters[0].date) - Date.parse(quarters[3].date)) / 86400000;
@@ -66,6 +76,7 @@ function computeLtm(quarterly) {
 
   const incomeStatement = sum('incomeStatement');
   incomeStatement.dilutedShares = quarters[0].incomeStatement.dilutedShares;
+  incomeStatement.eps ??= rollForwardEps(quarterly, annual[0]);
   const ltm = {
     date: quarters[0].date,
     period: 'LTM',
