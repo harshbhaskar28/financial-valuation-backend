@@ -2,7 +2,7 @@
 const { cache, TTL } = require('./cache');
 const { ApiError } = require('./errors');
 const { getText } = require('./http');
-const { callAnthropic, DEFAULT_MODEL } = require('./ai');
+const { callAnthropic, ANTHROPIC_DEFAULT_MODEL } = require('./llm');
 const { computeLtm, isNumber, add, subtract } = require('./statements');
 const { parseFiling, selectExcerpts, quote, explainsMovement, latestFilings } = require('./filings');
 const sec = require('./providers/sec');
@@ -488,7 +488,7 @@ async function writeCommentary(ticker, { ai, model }) {
   const response = { ...data, mode: 'filing-excerpts', model: null, cache: meta };
   if (!ai || !process.env.ANTHROPIC_API_KEY) return response;
 
-  const usedModel = model || process.env.ANTHROPIC_MODEL || DEFAULT_MODEL;
+  const usedModel = model || process.env.ANTHROPIC_MODEL || ANTHROPIC_DEFAULT_MODEL;
   try {
     // One entry per ticker and model, so a financials refresh overwrites it
     const { value: { written } } = await cache.wrap(`drivers-ai:${ticker}:${usedModel}`, TTL.financials,
