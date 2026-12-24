@@ -44,15 +44,18 @@ function metrics({ quote, financials, analystConsensus }) {
 }
 
 function consensusSentence({ quote, analystConsensus: consensus }, m) {
-  if (!consensus) return 'Analyst consensus price targets are unavailable.';
+  const useMean = isNumber(consensus?.mean);
+  const target = useMean ? consensus.mean : consensus?.median;
+  if (!isNumber(target)) return 'Analyst consensus price targets are unavailable.';
   const price = value => money(value, consensus.currency);
   const detail = [
-    isNumber(consensus.median) && `median ${price(consensus.median)} (${percent(m.upsideMedian)})`,
+    useMean && isNumber(consensus.median) && `median ${price(consensus.median)} (${percent(m.upsideMedian)})`,
     isNumber(consensus.low) && isNumber(consensus.high) && `range ${price(consensus.low)} to ${price(consensus.high)}`,
     isNumber(consensus.analystCount) && `${consensus.analystCount} analysts`
   ].filter(Boolean).join(', ');
-  const move = isNumber(m.upsideMean) ? `, ${percent(m.upsideMean)} versus the current price of ${money(quote.price, quote.currency)}` : '';
-  return `Analyst consensus mean target is ${price(consensus.mean)}${move}${detail ? `; ${detail}` : ''}.`;
+  const upside = useMean ? m.upsideMean : m.upsideMedian;
+  const move = isNumber(upside) ? `, ${percent(upside)} versus the current price of ${money(quote.price, quote.currency)}` : '';
+  return `Analyst consensus ${useMean ? 'mean' : 'median'} target is ${price(target)}${move}${detail ? `; ${detail}` : ''}.`;
 }
 
 function signals(m) {

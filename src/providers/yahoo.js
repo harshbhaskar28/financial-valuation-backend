@@ -1,5 +1,5 @@
 const { getJson, getText, fetchRaw } = require('../http');
-const { buildPeriod } = require('../statements');
+const { buildPeriod, isNumber } = require('../statements');
 
 const BASE = 'https://query1.finance.yahoo.com';
 const options = { headers: { 'User-Agent': 'Mozilla/5.0' } };
@@ -89,52 +89,182 @@ async function getRecommended(ticker) {
 }
 
 // quoteSummary rejects requests without a session cookie and the matching crumb
-let session = null;
+const sessions = new Map();
+const summaryHosts = [BASE, 'https://query2.finance.yahoo.com'];
+const consensusOptions = { ...options, timeout: 3000, size: 2 * 1024 * 1024 };
+const modules = 'financialData,recommendationTrend,earningsTrend';
 
-async function openSession() {
+class InvalidSession extends Error {}
+
+async function openSession(host) {
   // fc.yahoo.com answers 404 but still sets the cookie
-  const response = await fetchRaw('https://fc.yahoo.com', { ...options, timeout: 10000 });
+  const response = await fetchRaw('https://fc.yahoo.com', consensusOptions);
   const cookie = response.headers?.get('set-cookie')?.split(';')[0];
-  if (!cookie) throw new Error('Yahoo did not set a session cookie');
+  if (!cookie) throw new InvalidSession();
   const headers = { ...options.headers, Cookie: cookie };
-  const crumb = (await getText(`${BASE}/v1/test/getcrumb`, { headers })).trim();
+  const reply = await fetchRaw(`${host}/v1/test/getcrumb`, { ...consensusOptions, headers });
+  if (reply.status === 401 || reply.status === 403) throw new InvalidSession();
+  if (!reply.ok) throw new Error('Yahoo crumb request failed');
+  const crumb = (await reply.text()).trim();
+  if (!/^[\w./+=-]+$/.test(crumb)) throw new InvalidSession();
   return { headers, crumb };
 }
 
-async function quoteSummary(ticker, module) {
-  for (let attempt = 0; ; attempt++) {
-    // A failed handshake must not stay cached
-    const current = session ??= openSession().catch(error => {
-      session = null;
-      throw error;
-    });
+async function quoteSummary(host, ticker) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let current = sessions.get(host);
+    if (!current) {
+      current = openSession(host);
+      sessions.set(host, current);
+    }
+    let connected = false;
     try {
       const { headers, crumb } = await current;
-      const data = await getJson(
-        `${BASE}/v10/finance/quoteSummary/${symbolFor(ticker)}?modules=${module}&crumb=${encodeURIComponent(crumb)}`,
-        { headers }
+      connected = true;
+      const response = await fetchRaw(
+        `${host}/v10/finance/quoteSummary/${symbolFor(ticker)}?modules=${modules}&crumb=${encodeURIComponent(crumb)}`,
+        { ...consensusOptions, headers }
       );
-      return data?.quoteSummary?.result?.[0]?.[module] || null;
+      if (response.status === 401 || response.status === 403) throw new InvalidSession();
+      if (!response.ok) return null;
+      const data = await response.json();
+      if (['Unauthorized', 'Forbidden'].includes(data?.quoteSummary?.error?.code ?? data?.finance?.error?.code)) {
+        throw new InvalidSession();
+      }
+      return parseQuoteSummary(data);
     } catch (error) {
-      if (error.status === 404 || error.status === 429) throw error;
-      // The crumb may have expired
-      if (session === current) session = null;
-      if (attempt) throw error;
+      const retry = error instanceof InvalidSession;
+      if ((!connected || retry) && sessions.get(host) === current) sessions.delete(host);
+      if (!retry) return null;
     }
   }
+  return null;
 }
 
-async function getAnalystTargets(ticker) {
-  const data = await quoteSummary(ticker, 'financialData');
-  const mean = data?.targetMeanPrice?.raw;
-  if (!mean) return null;
+const finite = value => isNumber(value) ? value : null;
+const positive = value => isNumber(value) && value > 0 ? value : null;
+const count = value => Number.isInteger(value) && value >= 0 ? value : null;
+const ratingKeys = ['strongBuy', 'buy', 'hold', 'sell', 'strongSell'];
+const asArray = value => Array.isArray(value) ? value : [];
+const hasValues = value => Object.values(value).some(field => field !== null);
+
+function recommendation(key, mean, trend) {
+  const counts = Object.fromEntries(ratingKeys.map(rating => [rating, count(trend?.[rating])]));
+  return key !== null || mean !== null || hasValues(counts) ? { key, mean, counts } : null;
+}
+
+const currencyCode = value => typeof value === 'string' && /^[A-Z]{3}$/.test(value) ? value : null;
+
+function estimate(data, providerCurrency, fallbackCurrency) {
+  const currency = currencyCode(providerCurrency) ?? currencyCode(data?.currency)
+    ?? currencyCode(data?.estimateCurrency) ?? fallbackCurrency;
+  return {
+    avg: finite(data?.avg?.raw),
+    low: finite(data?.low?.raw),
+    high: finite(data?.high?.raw),
+    analystCount: count(data?.numberOfAnalysts?.raw),
+    ...(currency ? { currency } : {})
+  };
+}
+
+function annualEstimate(earningsTrend, period, financialCurrency) {
+  const entry = asArray(earningsTrend?.trend).find(row => row?.period === period);
+  if (!entry) return null;
+  const currency = currencyCode(entry.estimateCurrency) ?? currencyCode(earningsTrend.estimateCurrency)
+    ?? currencyCode(financialCurrency);
+  const eps = estimate(entry.earningsEstimate, entry.earningsEstimate?.earningsCurrency, currency);
+  const revenue = estimate(entry.revenueEstimate, entry.revenueEstimate?.revenueCurrency, currency);
+  return [...Object.values(eps), ...Object.values(revenue)].some(isNumber)
+    ? { period, endDate: entry.endDate ?? null, eps, revenue }
+    : null;
+}
+
+function parseQuoteSummary(payload) {
+  const data = payload?.quoteSummary?.result?.[0];
+  const financial = data?.financialData;
+  const mean = positive(financial?.targetMeanPrice?.raw);
+  const median = positive(financial?.targetMedianPrice?.raw);
+  const currentYear = annualEstimate(data?.earningsTrend, '0y', financial?.financialCurrency);
+  const nextYear = annualEstimate(data?.earningsTrend, '+1y', financial?.financialCurrency);
+  if (mean === null && median === null && !currentYear && !nextYear) return null;
   return {
     mean,
-    median: data.targetMedianPrice?.raw ?? null,
-    high: data.targetHighPrice?.raw ?? null,
-    low: data.targetLowPrice?.raw ?? null,
-    analystCount: data.numberOfAnalystOpinions?.raw ?? null
+    median,
+    high: positive(financial?.targetHighPrice?.raw),
+    low: positive(financial?.targetLowPrice?.raw),
+    analystCount: count(financial?.numberOfAnalystOpinions?.raw),
+    source: 'yahoo',
+    recommendation: recommendation(
+      typeof financial?.recommendationKey === 'string' ? financial.recommendationKey : null,
+      finite(financial?.recommendationMean?.raw),
+      asArray(data?.recommendationTrend?.trend).find(row => row?.period === '0m')
+    ),
+    estimates: currentYear || nextYear ? { currentYear, nextYear } : null
   };
+}
+
+function parseAnalysisPage(html) {
+  for (const [, attrs, body] of (typeof html === 'string' ? html : '').matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)) {
+    if (!/\stype\s*=\s*(["'])application\/json\1/i.test(attrs)
+      || !/\sdata-url\s*=\s*(["'])[^"']*\/quoteSummary\//i.test(attrs)) continue;
+    try {
+      const data = parseQuoteSummary(JSON.parse(JSON.parse(body).body));
+      if (data) return data;
+    } catch {
+      continue;
+    }
+  }
+  return null;
+}
+
+function parseFinviz(html) {
+  const labels = new Set(['Target Price', 'Recom', 'EPS next Y']);
+  const values = new Map();
+  const text = cell => cell.replace(/<[^>]*>/g, '').replace(/&minus;|−/g, '-').trim();
+  for (const [, row] of (typeof html === 'string' ? html : '').matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr\s*>/gi)) {
+    const cells = Array.from(row.matchAll(/<td\b[^>]*>([\s\S]*?)<\/td\s*>/gi), ([, cell]) => text(cell));
+    for (let index = 0; index < cells.length - 1; index++) {
+      const label = cells[index];
+      const value = cells[index + 1].replace(/,/g, '');
+      if (labels.has(label) && !values.has(label) && /^-?\d+(?:\.\d+)?$/.test(value)) {
+        values.set(label, Number(value));
+      }
+    }
+  }
+  const mean = positive(values.get('Target Price'));
+  const eps = finite(values.get('EPS next Y'));
+  if (mean === null && eps === null) return null;
+  return {
+    mean,
+    median: null,
+    high: null,
+    low: null,
+    analystCount: null,
+    source: 'finviz',
+    recommendation: recommendation(null, positive(values.get('Recom'))),
+    estimates: eps === null ? null : {
+      currentYear: null,
+      nextYear: { period: '+1y', endDate: null, eps: { ...estimate(), avg: eps }, revenue: estimate() }
+    }
+  };
+}
+
+const finvizQuoteUrl = ticker => `https://finviz.com/quote.ashx?t=${encodeURIComponent(ticker.replace(/\./g, '-'))}`;
+
+async function getAnalystTargets(ticker) {
+  for (const host of summaryHosts) {
+    const data = await quoteSummary(host, ticker);
+    if (data) return data;
+  }
+  for (const [url, parse] of [
+    [`https://finance.yahoo.com/quote/${symbolFor(ticker)}/analysis/`, parseAnalysisPage],
+    [finvizQuoteUrl(ticker), parseFinviz]
+  ]) {
+    const html = await getText(url, consensusOptions).catch(() => null);
+    const data = parse(html);
+    if (data) return data;
+  }
+  return null;
 }
 
 const FIELDS = {
@@ -226,4 +356,7 @@ async function getFinancials(ticker) {
   };
 }
 
-module.exports = { getAnalystTargets, getQuote, getBeta, computeBeta, getSplits, search, getRecommended, getFinancials, parseTimeseries };
+module.exports = {
+  getAnalystTargets, getQuote, getBeta, computeBeta, getSplits, search, getRecommended, getFinancials,
+  parseTimeseries, parseQuoteSummary, parseAnalysisPage, parseFinviz, finvizQuoteUrl
+};
