@@ -56,6 +56,7 @@ const INSTANTS = {
   preferredStock: ['PreferredStockValue'],
   minorityInterest: ['MinorityInterest'],
   totalEquity: ['StockholdersEquity', 'StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest'],
+  equityWithNoncontrolling: ['StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest'],
   liabilitiesAndEquity: ['LiabilitiesAndStockholdersEquity']
 };
 
@@ -167,7 +168,9 @@ function parseCompanyFacts(payload, { splits = [], maxAnnual = 10, maxQuarterly 
     raw.shortTermDebt = raw.debtCurrent ?? add(raw.longTermDebtCurrent, raw.shortTermBorrowings ?? raw.commercialPaper);
     raw.longTermDebt = raw.longTermDebtNoncurrent
       ?? (isNumber(raw.longTermDebtTotal) ? subtract(raw.longTermDebtTotal, raw.longTermDebtCurrent ?? 0) : null);
-    raw.totalLiabilities ??= subtract(subtract(raw.liabilitiesAndEquity, raw.totalEquity), raw.minorityInterest ?? 0);
+    raw.totalLiabilities ??= isNumber(raw.equityWithNoncontrolling)
+      ? subtract(raw.liabilitiesAndEquity, raw.equityWithNoncontrolling)
+      : subtract(subtract(raw.liabilitiesAndEquity, raw.totalEquity), raw.minorityInterest ?? 0);
 
     const samePeriod = period === 'FY' ? isYear : isQuarter;
     raw.eps = perShareValue('eps', end, [samePeriod]);

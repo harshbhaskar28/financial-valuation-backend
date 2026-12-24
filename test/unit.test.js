@@ -197,3 +197,18 @@ test('EBIT is not derived from interest expense alone', () => {
   assert.equal(ebit(), null);
   assert.equal(ebit({ incomeBeforeTax: 10 }), 13);
 });
+
+test('minority interest is deducted once when deriving liabilities', () => {
+  const liabilities = equityTags => {
+    const facts = companyFacts();
+    const gaap = facts.facts['us-gaap'];
+    const instant = val => ({ units: { USD: [{ end: '2025-12-31', val, form: '10-K', filed: '2026-02-01' }] } });
+    delete gaap.StockholdersEquity;
+    gaap.LiabilitiesAndStockholdersEquity = instant(1000);
+    gaap.MinorityInterest = instant(50);
+    for (const [tag, val] of Object.entries(equityTags)) gaap[tag] = instant(val);
+    return parseCompanyFacts(facts, { now }).annual[0].balanceSheet.totalLiabilities;
+  };
+  assert.equal(liabilities({ StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest: 400 }), 600);
+  assert.equal(liabilities({ StockholdersEquity: 350 }), 600);
+});
