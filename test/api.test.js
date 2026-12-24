@@ -455,3 +455,19 @@ test('a rate-limited Yahoo crumb request is not cached', async () => {
   useFetch();
   assert.equal((await call('/api/company/TEST')).body.analystConsensus.mean, 60);
 });
+
+test('inconsistent scenarios from a free provider are rejected', async () => {
+  process.env.GROQ_API_KEY = 'g';
+  const scenario = (probability, overrides) => ({
+    revenueGrowth: [1, 2, 3, 4, 5], ebitdaMargin: 20, wacc: 9, terminalGrowth: 2, exitMultiple: 10,
+    probability, rationale: 'r', ...overrides
+  });
+  const status = async (bull, base, bear) => {
+    useFetch([[/chat\/completions/, chatReply(JSON.stringify({ bull, base, bear }))]]);
+    return (await call('/api/ai-analysis', { task: 'scenarios', ticker: 'TEST' })).status;
+  };
+  assert.equal(await status(scenario(0.25), scenario(0.5), scenario(0.25)), 200);
+  assert.equal(await status(scenario(0.5), scenario(0.5), scenario(0.5)), 502);
+  assert.equal(await status(scenario(1.2), scenario(-0.2), scenario(0)), 502);
+  assert.equal(await status(scenario(0.25, { terminalGrowth: 9 }), scenario(0.5), scenario(0.25)), 502);
+});

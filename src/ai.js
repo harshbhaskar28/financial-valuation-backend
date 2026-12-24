@@ -70,6 +70,14 @@ function matches(value, schema) {
   return value !== null && typeof value === 'object' && schema.required.every(key => matches(value[key], schema.properties[key]));
 }
 
+// The rules the schema can only describe in words
+function consistentScenarios(result) {
+  const scenarios = Object.values(result);
+  const total = scenarios.reduce((sum, s) => sum + s.probability, 0);
+  return Math.abs(total - 1) <= 0.01
+    && scenarios.every(s => s.probability >= 0 && s.probability <= 1 && s.terminalGrowth < s.wacc);
+}
+
 function parseJson(text) {
   try {
     return JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1));
@@ -98,7 +106,7 @@ async function structuredFromAnthropic({ definition, prompt, company, model }) {
   return { model: usedModel, result };
 }
 
-async function structuredFromFree(id, { definition, prompt, company }) {
+async function structuredFromFree(id, { task, definition, prompt, company }) {
   const { text, model, truncated } = await llm.callFree(id, {
     json: true,
     messages: [
@@ -107,7 +115,7 @@ async function structuredFromFree(id, { definition, prompt, company }) {
     ]
   });
   const result = parseJson(text);
-  if (truncated || !matches(result, definition.schema)) {
+  if (truncated || !matches(result, definition.schema) || (task === 'scenarios' && !consistentScenarios(result))) {
     throw new ApiError(502, 'AI_UPSTREAM_ERROR', `${llm.FREE_PROVIDERS[id].label} returned no structured result`);
   }
   return { model, result };
@@ -132,7 +140,7 @@ async function runTask({ task, ticker, question, model }) {
     task === 'qa' ? `Question: ${question.trim().slice(0, 2000)}` : '',
     task === 'peers' && curatedPeers(symbol) ? `Candidate peers: ${curatedPeers(symbol).symbols.join(', ')}` : ''
   ].filter(Boolean).join('\n');
-  const input = { definition, prompt: `${definition.instruction}\n${extra}`, company, model };
+  const input = { task, definition, prompt: `${definition.instruction}\n${extra}`, company, model };
 
   const errors = [];
   for (const provider of providers) {
