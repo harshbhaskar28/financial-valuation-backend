@@ -95,7 +95,7 @@ const FIELDS = {
   researchAndDevelopmentExpenses: ['ResearchAndDevelopment'],
   sellingGeneralAndAdministrativeExpenses: ['SellingGeneralAndAdministration'],
   operatingExpenses: ['OperatingExpense'],
-  ebit: ['OperatingIncome', 'EBIT'],
+  ebit: ['EBIT', 'OperatingIncome'],
   ebitda: ['EBITDA'],
   depreciationAndAmortization: ['DepreciationAndAmortization', 'ReconciledDepreciation'],
   interestExpense: ['InterestExpense'],

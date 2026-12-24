@@ -182,3 +182,12 @@ test('a Q4 with only a full-year share average gets no derived EPS', () => {
   assert.equal(quarterly[0].incomeStatement.eps, null);
   assert.equal(computeLtm(quarterly, annual).incomeStatement.eps, annual[0].incomeStatement.eps);
 });
+
+test('reported EBIT is preferred over operating income', () => {
+  assert.equal(mapReport({ ebit: '12', operatingIncome: '10' }).ebit, 12);
+  assert.equal(mapReport({ ebit: 'None', operatingIncome: '10' }).ebit, 10);
+  const series = (type, raw) => ({ meta: { type: [type] }, [type]: [{ asOfDate: '2025-12-31', reportedValue: { raw } }] });
+  const ebit = list => parseTimeseries(list, 'annual').periods[0].incomeStatement.ebit;
+  assert.equal(ebit([series('annualOperatingIncome', 10), series('annualEBIT', 12)]), 12);
+  assert.equal(ebit([series('annualOperatingIncome', 10)]), 10);
+});

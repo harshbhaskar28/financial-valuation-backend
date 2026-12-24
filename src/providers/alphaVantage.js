@@ -28,7 +28,7 @@ function mapReport(income = {}, balance = {}, cash = {}) {
     researchAndDevelopmentExpenses: num(income.researchAndDevelopment),
     sellingGeneralAndAdministrativeExpenses: num(income.sellingGeneralAndAdministrative),
     operatingExpenses: num(income.operatingExpenses),
-    ebit: num(income.operatingIncome) ?? num(income.ebit),
+    ebit: num(income.ebit) ?? num(income.operatingIncome),
     ebitda: num(income.ebitda),
     depreciationAndAmortization: num(income.depreciationAndAmortization) ?? num(cash.depreciationDepletionAndAmortization),
     interestExpense: num(income.interestExpense),
