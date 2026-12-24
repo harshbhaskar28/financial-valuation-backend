@@ -1,13 +1,21 @@
 const express = require('express');
 const cors = require('cors');
-const fetch = require('node-fetch');
 require('dotenv').config();
+
+const { ApiError, normalizeTicker } = require('./src/errors');
+const { getCompany, getQuote, getFinancials, getProfile, buildQuote } = require('./src/company');
+const { searchCompanies } = require('./src/search');
+const { getPeers } = require('./src/peers');
+const { getMacro } = require('./src/macro');
+const { runTask, callAnthropic } = require('./src/ai');
 
 const app = express();
 const PORT = process.env.PORT || 3001;
 
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: '1mb' }));
+
+const clampLimit = (value, fallback, max) => Math.min(Math.max(parseInt(value, 10) || fallback, 1), max);
 
 // Health check endpoint
 app.get('/', (req, res) => {
@@ -24,142 +32,95 @@ app.get('/test-keys', (req, res) => {
   });
 });
 
-// Income statement endpoint
-app.get('/api/income-statement/:ticker', async (req, res) => {
-  try {
-    const { ticker } = req.params;
-    const response = await fetch(
-      `https://www.alphavantage.co/query?function=INCOME_STATEMENT&symbol=${ticker}&apikey=${process.env.ALPHA_VANTAGE_API_KEY}`
-    );
-    const data = await response.json();
-    
-    if (data.Note || data['Error Message']) {
-      return res.status(429).json({ error: data.Note || data['Error Message'] });
-    }
-    
-    // Transform Alpha Vantage data to match FMP format
-    const annualReports = data.annualReports || [];
-    const transformed = annualReports.slice(0, 5).map(report => ({
-      date: report.fiscalDateEnding,
-      revenue: parseInt(report.totalRevenue) || 0,
-      costOfRevenue: parseInt(report.costOfRevenue) || 0,
-      grossProfit: parseInt(report.grossProfit) || 0,
-      operatingExpenses: parseInt(report.operatingExpenses) || 0,
-      ebitda: parseInt(report.ebitda) || 0,
-      researchAndDevelopmentExpenses: parseInt(report.researchAndDevelopment) || 0,
-      sellingGeneralAndAdministrativeExpenses: parseInt(report.sellingAndMarketingExpenses) || 0,
-      depreciationAndAmortization: parseInt(report.depreciationAndAmortization) || 0,
-      netIncome: parseInt(report.netIncome) || 0
-    }));
-    
-    res.json(transformed);
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
+app.get('/api/company/:ticker', async (req, res) => {
+  res.json(await getCompany(normalizeTicker(req.params.ticker)));
 });
 
-// Balance sheet endpoint
-app.get('/api/balance-sheet/:ticker', async (req, res) => {
-  try {
-    const { ticker } = req.params;
-    const response = await fetch(
-      `https://www.alphavantage.co/query?function=BALANCE_SHEET&symbol=${ticker}&apikey=${process.env.ALPHA_VANTAGE_API_KEY}`
-    );
-    const data = await response.json();
-    
-    if (data.Note || data['Error Message']) {
-      return res.status(429).json({ error: data.Note || data['Error Message'] });
-    }
-    
-    const annualReports = data.annualReports || [];
-    const transformed = annualReports.slice(0, 5).map(report => ({
-      date: report.fiscalDateEnding,
-      totalCurrentAssets: parseInt(report.totalCurrentAssets) || 0,
-      totalCurrentLiabilities: parseInt(report.totalCurrentLiabilities) || 0,
-      totalAssets: parseInt(report.totalAssets) || 0,
-      totalLiabilities: parseInt(report.totalLiabilities) || 0
-    }));
-    
-    res.json(transformed);
-  } catch (error) {
-    res.status(500).json({ error: error.message });
+app.get('/api/search', async (req, res) => {
+  const query = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+  if (!query || query.length > 80) {
+    throw new ApiError(400, 'INVALID_REQUEST', 'Query parameter "q" must be 1-80 characters');
   }
+  const { value, meta } = await searchCompanies(query, clampLimit(req.query.limit, 10, 25));
+  res.json({ query, ...value, cache: meta });
 });
 
-// Cash flow endpoint
-app.get('/api/cash-flow/:ticker', async (req, res) => {
-  try {
-    const { ticker } = req.params;
-    const response = await fetch(
-      `https://www.alphavantage.co/query?function=CASH_FLOW&symbol=${ticker}&apikey=${process.env.ALPHA_VANTAGE_API_KEY}`
-    );
-    const data = await response.json();
-    
-    if (data.Note || data['Error Message']) {
-      return res.status(429).json({ error: data.Note || data['Error Message'] });
-    }
-    
-    const annualReports = data.annualReports || [];
-    const transformed = annualReports.slice(0, 5).map(report => ({
-      date: report.fiscalDateEnding,
-      operatingCashFlow: parseInt(report.operatingCashflow) || 0,
-      capitalExpenditure: parseInt(report.capitalExpenditures) || 0,
-      freeCashFlow: (parseInt(report.operatingCashflow) || 0) - Math.abs(parseInt(report.capitalExpenditures) || 0)
-    }));
-    
-    res.json(transformed);
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
+app.get('/api/peers/:ticker', async (req, res) => {
+  const ticker = normalizeTicker(req.params.ticker);
+  const { value, meta } = await getPeers(ticker, clampLimit(req.query.limit, 6, 10));
+  res.json({ ticker, ...value, cache: meta });
 });
+
+app.get('/api/macro', async (req, res) => {
+  const { value, meta } = await getMacro();
+  res.json({ ...value, cache: meta });
+});
+
+// Legacy FMP-style arrays: newest first, five years, missing values as 0
+const legacyStatement = (section, pick) => async (req, res) => {
+  const { value } = await getFinancials(normalizeTicker(req.params.ticker));
+  res.json(value.annual.slice(0, 5).map(period => ({
+    date: period.date,
+    ...Object.fromEntries(Object.entries(pick(period[section])).map(([key, v]) => [key, v ?? 0]))
+  })));
+};
+
+app.get('/api/income-statement/:ticker', legacyStatement('incomeStatement', s => ({ ...s, operatingIncome: s.ebit })));
+app.get('/api/balance-sheet/:ticker', legacyStatement('balanceSheet', s => s));
+app.get('/api/cash-flow/:ticker', legacyStatement('cashFlow', s => s));
 
 // Company profile endpoint
 app.get('/api/profile/:ticker', async (req, res) => {
-  try {
-    const { ticker } = req.params;
-    const response = await fetch(
-      `https://www.alphavantage.co/query?function=OVERVIEW&symbol=${ticker}&apikey=${process.env.ALPHA_VANTAGE_API_KEY}`
-    );
-    const data = await response.json();
-    
-    if (data.Note || data['Error Message']) {
-      return res.status(429).json({ error: data.Note || data['Error Message'] });
-    }
-    
-    // Transform to array format to match FMP
-    const transformed = [{
-      companyName: data.Name,
-      price: parseFloat(data['50DayMovingAverage']) || 150,
-      industry: data.Industry,
-      sector: data.Sector,
-      mktCap: parseInt(data.MarketCapitalization) || 0
-    }];
-    
-    res.json(transformed);
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
+  const ticker = normalizeTicker(req.params.ticker);
+  const [quote, profile, financials] = (await Promise.allSettled(
+    [getQuote(ticker), getProfile(ticker), getFinancials(ticker)]
+  )).map(p => (p.status === 'fulfilled' ? p.value.value : p.reason));
+  if (quote instanceof Error) throw quote;
+  const info = profile instanceof Error ? null : profile;
+  const market = buildQuote(quote, info, financials instanceof Error ? null : financials);
+  res.json([{
+    symbol: ticker,
+    companyName: info?.name || quote.name || ticker,
+    price: market.price,
+    industry: info?.industry ?? null,
+    sector: info?.sector ?? null,
+    mktCap: market.marketCap ?? 0,
+    beta: market.beta,
+    sharesOutstanding: market.sharesOutstanding,
+    fiftyTwoWeekHigh: market.fiftyTwoWeekHigh,
+    fiftyTwoWeekLow: market.fiftyTwoWeekLow,
+    currency: market.currency
+  }]);
 });
 
-// Anthropic AI endpoint
+// Anthropic AI endpoint: structured tasks, or raw Messages API passthrough
 app.post('/api/ai-analysis', async (req, res) => {
-  try {
-    const response = await fetch('https://api.anthropic.com/v1/messages', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-key': process.env.ANTHROPIC_API_KEY,
-        'anthropic-version': '2023-06-01'
-      },
-      body: JSON.stringify(req.body)
-    });
-    const data = await response.json();
-    res.json(data);
-  } catch (error) {
-    res.status(500).json({ error: error.message });
+  const body = req.body || {};
+  if (body.messages) {
+    const { status, data } = await callAnthropic(body);
+    return res.status(status).json(data);
   }
+  res.json(await runTask(body));
 });
 
-app.listen(PORT, () => {
-  console.log(`Server running on port ${PORT}`);
+app.use((req, res) => {
+  res.status(404).json({ error: 'Not found', code: 'NOT_FOUND' });
 });
+
+app.use((error, req, res, next) => {
+  if (res.headersSent) return next(error);
+  const status = error.status || 500;
+  if (status === 500) console.error(error);
+  res.status(status).json({
+    error: status === 500 ? 'Internal server error' : error.message,
+    code: error.code || (status === 500 ? 'INTERNAL_ERROR' : 'INVALID_REQUEST')
+  });
+});
+
+if (require.main === module) {
+  app.listen(PORT, () => {
+    console.log(`Server running on port ${PORT}`);
+  });
+}
+
+module.exports = app;

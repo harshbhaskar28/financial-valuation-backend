@@ -1,0 +1,151 @@
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const { TtlCache } = require('../src/cache');
+const { buildPeriod, computeLtm } = require('../src/statements');
+const { parseCompanyFacts } = require('../src/providers/sec');
+const { parseTimeseries, computeBeta } = require('../src/providers/yahoo');
+const { mapReport } = require('../src/providers/alphaVantage');
+const { parseTreasuryCsv } = require('../src/macro');
+const { buildQuote } = require('../src/company');
+const { companyFacts } = require('./fixtures');
+
+const now = Date.parse('2026-03-01');
+
+test('cache serves hits until the TTL expires', async () => {
+  let time = 0;
+  let loads = 0;
+  const cache = new TtlCache({ now: () => time });
+  const load = async () => ++loads;
+  assert.equal((await cache.wrap('k', 100, load)).meta.hit, false);
+  const hit = await cache.wrap('k', 100, load);
+  assert.deepEqual([hit.value, hit.meta.hit], [1, true]);
+  time = 101;
+  assert.equal((await cache.wrap('k', 100, load)).value, 2);
+});
+
+test('cache coalesces concurrent misses and serves stale data on failure', async () => {
+  let time = 0;
+  let loads = 0;
+  const cache = new TtlCache({ now: () => time });
+  const load = async () => ++loads;
+  await Promise.all([cache.wrap('k', 10, load), cache.wrap('k', 10, load)]);
+  assert.equal(loads, 1);
+  time = 11;
+  const stale = await cache.wrap('k', 10, async () => { throw new Error('down'); });
+  assert.deepEqual([stale.value, stale.meta.stale], [1, true]);
+  await assert.rejects(cache.wrap('other', 10, async () => { throw new Error('down'); }), /down/);
+});
+
+test('cache persists to disk and evicts the oldest entry', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cache-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  await new TtlCache({ dir }).wrap('k', 10000, async () => 'saved');
+  const reloaded = await new TtlCache({ dir }).wrap('k', 10000, async () => 'reloaded');
+  assert.equal(reloaded.value, 'saved');
+
+  const small = new TtlCache({ maxEntries: 1 });
+  await small.wrap('a', 1000, async () => 1);
+  await small.wrap('b', 1000, async () => 2);
+  assert.deepEqual([...small.entries.keys()], ['b']);
+});
+
+test('SEC facts derive Q4 and discrete quarterly cash flow', () => {
+  const { annual, quarterly } = parseCompanyFacts(companyFacts(), { now });
+  assert.equal(annual[0].incomeStatement.revenue, 460);
+  assert.equal(annual[0].incomeStatement.ebitda, 130);
+  assert.deepEqual(quarterly.map(q => q.incomeStatement.revenue), [130, 120, 110, 100]);
+  assert.deepEqual(quarterly.map(q => q.cashFlow.operatingCashFlow), [36, 34, 32, 30]);
+  assert.equal(quarterly[0].cashFlow.freeCashFlow, 28);
+  assert.equal(quarterly[0].balanceSheet.totalDebt, 195);
+  assert.equal(quarterly[0].incomeStatement.sellingGeneralAndAdministrativeExpenses, 10);
+  assert.equal(quarterly[0].incomeStatement.eps, 0.24);
+});
+
+test('LTM sums flows and takes the latest balance sheet', () => {
+  const ltm = computeLtm(parseCompanyFacts(companyFacts(), { now }).quarterly);
+  assert.equal(ltm.period, 'LTM');
+  assert.equal(ltm.incomeStatement.revenue, 460);
+  assert.equal(ltm.incomeStatement.eps.toFixed(2), '0.78');
+  assert.equal(ltm.incomeStatement.dilutedShares, 100);
+  assert.equal(ltm.cashFlow.operatingCashFlow, 132);
+  assert.equal(ltm.balanceSheet.cashAndCashEquivalents, 55);
+});
+
+test('LTM needs four consecutive quarters', () => {
+  const { quarterly } = parseCompanyFacts(companyFacts(), { now });
+  assert.equal(computeLtm(quarterly.slice(0, 3)), null);
+  const gapped = [...quarterly.slice(0, 3), { ...quarterly[3], date: '2024-03-31' }];
+  assert.equal(computeLtm(gapped), null);
+});
+
+test('SEC share data is restated for splits after the filing', () => {
+  const { annual } = parseCompanyFacts(companyFacts(), { now, splits: [{ date: '2026-02-01', ratio: 10 }] });
+  assert.equal(annual[0].incomeStatement.dilutedShares, 1000);
+  assert.equal(annual[0].incomeStatement.eps, 0.078);
+});
+
+test('stale or non-US-GAAP SEC data is rejected', () => {
+  assert.equal(parseCompanyFacts(companyFacts(), { now: Date.parse('2030-01-01') }), null);
+  assert.equal(parseCompanyFacts({ facts: {} }), null);
+});
+
+test('missing values stay null', () => {
+  const period = buildPeriod('2025-12-31', 'FY', { revenue: 10 });
+  assert.equal(period.incomeStatement.ebit, null);
+  assert.equal(period.balanceSheet.totalDebt, null);
+  assert.equal(period.cashFlow.freeCashFlow, null);
+});
+
+test('Alpha Vantage SG&A maps from sellingGeneralAndAdministrative', () => {
+  const raw = mapReport({ sellingGeneralAndAdministrative: '7', sellingAndMarketingExpenses: '99', operatingIncome: 'None' });
+  assert.equal(raw.sellingGeneralAndAdministrativeExpenses, 7);
+  assert.equal(raw.ebit, null);
+});
+
+test('Yahoo time series normalizes signs and short-term investments', () => {
+  const series = (type, raw) => ({ meta: { type: [type] }, [type]: [{ asOfDate: '2025-12-31', currencyCode: 'TWD', reportedValue: { raw } }] });
+  const { periods, currency } = parseTimeseries([
+    series('annualOperatingRevenue', 100),
+    series('annualCapitalExpenditure', -10),
+    series('annualOperatingCashFlow', 30),
+    series('annualCashAndCashEquivalents', 5),
+    series('annualCashCashEquivalentsAndShortTermInvestments', 8)
+  ], 'annual');
+  assert.equal(currency, 'TWD');
+  assert.equal(periods[0].incomeStatement.revenue, 100);
+  assert.equal(periods[0].cashFlow.freeCashFlow, 20);
+  assert.equal(periods[0].balanceSheet.shortTermInvestments, 3);
+});
+
+test('beta is the regression slope against the market', () => {
+  const months = Array.from({ length: 30 }, (_, i) => [`m${i}`, i % 2 ? 0.02 : -0.01]);
+  assert.equal(computeBeta(new Map(months.map(([m, r]) => [m, r * 1.5])), new Map(months)), 1.5);
+  assert.equal(computeBeta(new Map(months.slice(0, 5)), new Map(months)), null);
+});
+
+test('Treasury CSV picks the newest 10 year yield', () => {
+  const result = parseTreasuryCsv('Date,"10 Yr"\n01/02/2026,4.10\n02/02/2026,4.40');
+  assert.deepEqual([result.tenYearTreasuryYield, result.riskFreeRate, result.asOf], [4.4, 0.044, '2026-02-02']);
+  assert.equal(parseTreasuryCsv('Date,"2 Yr"\n01/02/2026,4.10'), null);
+});
+
+test('market values are withheld when they would be wrong', () => {
+  const quote = { price: 10, currency: 'USD' };
+  const financials = (extra = {}) => ({
+    currency: 'USD',
+    sharesOutstanding: { value: 100 },
+    quarterly: [{ incomeStatement: { dilutedShares: 100 }, balanceSheet: { totalDebt: 50, cashAndCashEquivalents: 20 } }],
+    ...extra
+  });
+  assert.equal(buildQuote(quote, null, financials()).enterpriseValue, 1030);
+  assert.equal(buildQuote(quote, { industry: 'Banks - Diversified' }, financials()).enterpriseValue, null);
+  assert.equal(buildQuote(quote, null, financials({ currency: 'TWD' })).marketCap, null);
+  const noDiluted = financials({ quarterly: [{ incomeStatement: { dilutedShares: null }, balanceSheet: {} }] });
+  assert.equal(buildQuote(quote, null, noDiluted).marketCap, null);
+  const otherClass = financials({ annual: [{ incomeStatement: { netIncome: 5000 }, balanceSheet: {} }] });
+  assert.equal(buildQuote(quote, null, otherClass).sharesOutstanding, null);
+});
