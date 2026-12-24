@@ -117,7 +117,7 @@ app.post('/api/ai-analysis', async (req, res) => {
     return res.json({
       task: body.task,
       ticker,
-      provider: result.mode === 'ai' ? 'anthropic' : 'sec-edgar',
+      provider: result.provider,
       model: result.model,
       result
     });

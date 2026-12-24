@@ -157,6 +157,31 @@ test('keyless commentary covers every driver with filing attribution', async () 
   assert.ok(!JSON.stringify(body).includes('hidden XBRL'));
 });
 
+test('the response matches the frontend summary view contract', async () => {
+  const { body } = await call('/api/driver-commentary/TEST');
+  assert.deepEqual([body.provider, body.fallback, body.label], ['sec-edgar', true, 'SEC filing excerpts and reported figures (not AI-generated)']);
+  assert.equal(body.headline, 'FY ended 2025-12-31 vs. 2024-12-31 · Revenue +27.8% YoY · FCF +31.6% YoY');
+  assert.deepEqual(Object.keys(body.categories), ['revenue', 'costAndMargin', 'workingCapital', 'capexAndFcf']);
+  assert.deepEqual(Object.values(body.categories).map(c => [c.title, c.metricBadge, c.impact]), [
+    ['Revenue', '+27.8%', 'positive'],
+    ['Cost & Margin', '-174 bps', 'negative'],
+    ['Working Capital', '$2 use', 'negative'],
+    ['CapEx & FCF', '+31.6%', 'positive']
+  ]);
+  for (const bullet of Object.values(body.categories).flatMap(c => c.bullets)) {
+    assert.ok(bullet.text && ['10-K', '10-Q', 'SEC Filing', 'financials'].includes(bullet.sourceType));
+    assert.ok(bullet.sourceLabel && bullet.url.startsWith('https://'));
+  }
+  assert.deepEqual(body.categories.revenue.bullets.map(b => b.sourceType), ['financials', 'financials', '10-K', '10-Q']);
+  assert.deepEqual(body.categories.revenue.bullets[2], {
+    text: `“${REVENUE}”`,
+    sourceType: '10-K',
+    sourceLabel: '10-K MD&A, period ended 2025-12-31',
+    url: body.sources[0].url
+  });
+  assert.deepEqual(body.sources.map(s => s.sourceType), ['10-K', '10-Q', 'financials']);
+});
+
 test('P&L runs to EBITDA and the FCF bridge reconciles', async () => {
   const { body } = await call('/api/driver-commentary/TEST');
   assert.equal(body.pnl.at(-1).key, 'ebitda');
@@ -239,6 +264,8 @@ test('with a key, AI commentary replaces the excerpts text and only cites real e
     ['Volume and price.', [], 'ai']
   );
   assert.equal(driver(body, 'cost').generatedBy, 'filing-excerpts');
+  assert.deepEqual([body.provider, body.fallback, body.label], ['anthropic', false, null]);
+  assert.deepEqual(body.categories.revenue.bullets.map(b => [b.text, b.sourceType]), [['Volume and price.', 'financials']]);
   await call('/api/driver-commentary/TEST');
   assert.equal(aiCalls().length, 1);
 
@@ -258,4 +285,11 @@ test('AI failures and a missing key fall back to filing commentary', async () =>
   assert.equal(status, 200);
   assert.equal(body.mode, 'filing-excerpts');
   assert.deepEqual(body.warnings, ['AI commentary unavailable (AI_RATE_LIMITED); showing filing excerpts']);
+  assert.deepEqual([body.provider, body.fallback], ['sec-edgar', true]);
+
+  const ids = (await call('/api/driver-commentary/TEST?ai=false')).body.drivers[0].citations;
+  const written = { key: 'revenue', commentary: 'Volume and price.', citations: ids };
+  useFetch(anthropic({ content: [{ type: 'tool_use', input: { drivers: [written] } }] }));
+  const cited = (await call('/api/driver-commentary/TEST')).body.categories.revenue.bullets[0];
+  assert.deepEqual([cited.sourceType, cited.sourceLabel], ['SEC Filing', '10-K and 10-Q']);
 });

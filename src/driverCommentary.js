@@ -184,21 +184,120 @@ function sentence(metric, column) {
 
 const SECTION_NAMES = { mdna: 'MD&A', footnotes: 'financial footnotes', 'filing-body': 'filing text' };
 
-// Keyless commentary: the reported movement followed by management's own explanation
-function filingCommentary(driver, metrics, excerpts, periods) {
-  const parts = [];
-  for (const [column, prefix] of [['annual', 'Fiscal year ended'], ['interim', 'Quarter ended']]) {
-    if (!periods[column]) continue;
+const PERIODS = [['annual', 'Fiscal year ended'], ['interim', 'Quarter ended']];
+
+function reportedMovements(driver, metrics, periods) {
+  return PERIODS.flatMap(([column, prefix]) => {
+    if (!periods[column]) return [];
     const facts = driver.headline.map(key => sentence(metrics.find(m => m.key === key), column)).filter(Boolean);
-    if (facts.length) parts.push(`${prefix} ${periods[column].end}: ${facts.join('; ')}.`);
-  }
-  const explaining = excerpts.filter(e => explainsMovement(quote(e.text, driver.key)));
-  const quoted = ['10-K', '10-Q']
+    return facts.length ? [`${prefix} ${periods[column].end}: ${facts.join('; ')}.`] : [];
+  });
+}
+
+// One passage per filing that explains a movement, preferring MD&A to footnotes
+function explanations(key, excerpts) {
+  const explaining = excerpts.filter(e => explainsMovement(quote(e.text, key)));
+  return ['10-K', '10-Q']
     .map(form => explaining.find(e => e.form === form && e.section !== 'footnotes') || explaining.find(e => e.form === form))
     .filter(Boolean);
-  for (const excerpt of quoted) parts.push(`${excerpt.form} ${SECTION_NAMES[excerpt.section]}: “${quote(excerpt.text, driver.key)}”`);
+}
+
+// Keyless commentary: the reported movement followed by management's own explanation
+function filingCommentary(driver, metrics, excerpts, periods) {
+  const quoted = explanations(driver.key, excerpts);
+  const parts = [
+    ...reportedMovements(driver, metrics, periods),
+    ...quoted.map(e => `${e.form} ${SECTION_NAMES[e.section]}: “${quote(e.text, driver.key)}”`)
+  ];
   if (!quoted.length) parts.push('No explanatory passage for this driver was found in the latest filings.');
   return { commentary: parts.join(' '), citations: quoted.map(e => e.id) };
+}
+
+// The frontend groups the six drivers into four cards
+const CATEGORIES = {
+  revenue: { title: 'Revenue', drivers: ['revenue'] },
+  costAndMargin: { title: 'Cost & Margin', drivers: ['cost', 'margin'] },
+  workingCapital: { title: 'Working Capital', drivers: ['workingCapital'] },
+  capexAndFcf: { title: 'CapEx & FCF', drivers: ['capex', 'fcf'] }
+};
+
+const LABEL = 'SEC filing excerpts and reported figures (not AI-generated)';
+
+const signed = value => (value > 0 ? '+' : '');
+const impactOf = value => (!isNumber(value) ? null : value > 0 ? 'positive' : value < 0 ? 'negative' : 'neutral');
+const percentBadge = value => (isNumber(value) ? `${signed(value)}${value.toFixed(1)}%` : null);
+
+// Annual movements, since the frontend shows filing commentary on its annual view
+function badges(drivers) {
+  const annual = (driver, key) => drivers.find(d => d.key === driver).metrics.find(m => m.key === key).annual;
+  const revenue = annual('revenue', 'revenue');
+  const margin = annual('margin', 'ebitdaMargin').change;
+  const workingCapital = annual('workingCapital', 'changeInWorkingCapital').current;
+  const fcf = annual('fcf', 'freeCashFlow');
+  return {
+    revenue: [percentBadge(revenue.changePct), impactOf(revenue.change)],
+    costAndMargin: [isNumber(margin) ? `${signed(margin)}${Math.round(margin * 100)} bps` : null, impactOf(margin)],
+    workingCapital: [
+      isNumber(workingCapital) ? `${money(Math.abs(workingCapital))} ${workingCapital < 0 ? 'use' : 'source'}` : null,
+      impactOf(workingCapital)
+    ],
+    capexAndFcf: [percentBadge(fcf.changePct), impactOf(fcf.change)]
+  };
+}
+
+function filingAttribution(cited) {
+  const forms = [...new Set(cited.map(c => c.source.form))];
+  if (forms.length > 1) return { sourceType: 'SEC Filing', sourceLabel: forms.join(' and '), url: cited[0].source.url };
+  const { excerpt, source } = cited[0];
+  return {
+    sourceType: source.form,
+    sourceLabel: `${source.form} ${SECTION_NAMES[excerpt.section]}, period ended ${source.reportDate}`,
+    url: source.url
+  };
+}
+
+function bulletsFor(driver, data) {
+  const xbrl = data.sources.find(s => s.id === 'xbrl');
+  const reported = { sourceType: xbrl.sourceType, sourceLabel: xbrl.sourceLabel, url: xbrl.url };
+  const cite = excerpts => excerpts.map(excerpt => ({ excerpt, source: data.sources.find(s => s.id === excerpt.sourceId) }));
+
+  if (driver.generatedBy === 'ai') {
+    const cited = cite(driver.excerpts.filter(e => driver.citations.includes(e.id)));
+    return [{ text: driver.commentary, ...(cited.length ? filingAttribution(cited) : reported) }];
+  }
+  const definition = DRIVERS.find(d => d.key === driver.key);
+  return [
+    ...reportedMovements(definition, driver.metrics, data.periods).map(text => ({ text, ...reported })),
+    ...cite(explanations(driver.key, driver.excerpts))
+      .map(c => ({ text: `“${quote(c.excerpt.text, driver.key)}”`, ...filingAttribution([c]) }))
+  ];
+}
+
+// The headline and category cards read by the frontend's P&L and FCF summary view
+function summaryView(data) {
+  const badge = badges(data.drivers);
+  const categories = Object.fromEntries(Object.entries(CATEGORIES).map(([key, { title, drivers }]) => {
+    const members = data.drivers.filter(d => drivers.includes(d.key));
+    const bullets = members.flatMap(d => bulletsFor(d, data));
+    const explained = members.some(d => d.generatedBy === 'ai' || explanations(d.key, d.excerpts).length);
+    const [metricBadge, impact] = badge[key];
+    return [key, {
+      title,
+      metricBadge,
+      impact,
+      summary: explained ? '' : 'No explanatory passage for this driver was found in the latest filings.',
+      bullets: bullets.filter((b, i) => bullets.findIndex(other => other.text === b.text) === i)
+    }];
+  }));
+
+  const { annual } = data.periods;
+  const change = (driver, key) => data.drivers.find(d => d.key === driver).metrics.find(m => m.key === key).annual.changePct;
+  const headline = [
+    `FY ended ${annual.end}${annual.priorEnd ? ` vs. ${annual.priorEnd}` : ''}`,
+    ...[['Revenue', change('revenue', 'revenue')], ['FCF', change('fcf', 'freeCashFlow')]]
+      .filter(([, value]) => isNumber(value)).map(([name, value]) => `${name} ${percentBadge(value)} YoY`)
+  ].join(' · ');
+  return { headline, categories };
 }
 
 function getFilingExcerpts(filing) {
@@ -267,7 +366,13 @@ async function loadFilingData(ticker) {
     if (periods[column]?.end !== filing.reportDate) {
       warnings.push(`${filing.form} covers ${filing.reportDate} but XBRL figures end ${periods[column]?.end ?? 'earlier'}`);
     }
-    sources.push({ id: filing.form, type: 'sec-filing', ...filing });
+    sources.push({
+      id: filing.form,
+      type: 'sec-filing',
+      sourceType: filing.form,
+      sourceLabel: `${filing.form} filed ${filing.filingDate}, period ended ${filing.reportDate}`,
+      ...filing
+    });
     let selected;
     try {
       selected = (await getFilingExcerpts(filing)).value;
@@ -288,6 +393,8 @@ async function loadFilingData(ticker) {
   sources.push({
     id: 'xbrl',
     type: 'sec-xbrl',
+    sourceType: 'financials',
+    sourceLabel: 'SEC XBRL company facts',
     url: `https://data.sec.gov/api/xbrl/companyfacts/CIK${String(company.cik).padStart(10, '0')}.json`
   });
 
@@ -373,7 +480,7 @@ async function synthesize(data, model) {
 }
 
 // Uses Anthropic when a key is configured; any AI failure leaves the keyless commentary in place
-async function getDriverCommentary(ticker, { ai = true, model } = {}) {
+async function writeCommentary(ticker, { ai, model }) {
   const { value, meta } = await cache.wrap(`drivers:${ticker}`,
     data => (data.incomplete ? TTL.partial : TTL.financials), () => loadFilingData(ticker));
   const { incomplete, ...data } = value;
@@ -401,6 +508,18 @@ async function getDriverCommentary(ticker, { ai = true, model } = {}) {
     if (!error.status) throw error;
     return { ...response, warnings: [...data.warnings, `AI commentary unavailable (${error.code}); showing filing excerpts`] };
   }
+}
+
+async function getDriverCommentary(ticker, { ai = true, model } = {}) {
+  const response = await writeCommentary(ticker, { ai, model });
+  const written = response.mode === 'ai';
+  return {
+    ...response,
+    ...summaryView(response),
+    provider: written ? 'anthropic' : 'sec-edgar',
+    fallback: !written,
+    label: written ? null : LABEL
+  };
 }
 
 module.exports = { getDriverCommentary };
