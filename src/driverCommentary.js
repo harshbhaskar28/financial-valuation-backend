@@ -490,8 +490,10 @@ async function writeCommentary(ticker, { ai, model }) {
 
   const usedModel = model || process.env.ANTHROPIC_MODEL || DEFAULT_MODEL;
   try {
-    const key = `drivers-ai:${ticker}:${usedModel}:${meta.fetchedAt}`;
-    const { value: written } = await cache.wrap(key, TTL.financials, () => synthesize(data, usedModel));
+    // One entry per ticker and model, so a financials refresh overwrites it
+    const { value: { written } } = await cache.wrap(`drivers-ai:${ticker}:${usedModel}`, TTL.financials,
+      async () => ({ financialsAt: meta.fetchedAt, written: await synthesize(data, usedModel) }),
+      stored => stored.financialsAt === meta.fetchedAt);
     const drivers = data.drivers.map(driver => {
       const match = written.find(w => w?.key === driver.key && typeof w.commentary === 'string' && w.commentary.trim());
       if (!match) return driver;

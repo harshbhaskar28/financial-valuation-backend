@@ -281,6 +281,22 @@ test('with a key, AI commentary replaces the excerpts text and only cites real e
   assert.deepEqual([task.task, task.ticker, task.provider, task.result.mode], ['driverCommentary', 'TEST', 'anthropic', 'ai']);
 });
 
+test('refreshed financials rewrite the same AI cache entry', async () => {
+  process.env.ANTHROPIC_API_KEY = 'k';
+  useFetch(anthropic({ content: [{ type: 'tool_use', input: { drivers: [{ key: 'revenue', commentary: 'Volume.', citations: [] }] } }] }));
+  const keys = () => [...cache.entries.keys()].filter(key => key.startsWith('drivers-ai:'));
+  await call('/api/driver-commentary/TEST');
+  const [first] = keys();
+
+  cache.entries.get('drivers:TEST').expiresAt = 0;
+  await new Promise(resolve => setTimeout(resolve, 5));
+  const { body } = await call('/api/driver-commentary/TEST');
+  assert.equal(body.mode, 'ai');
+  assert.equal(aiCalls().length, 2);
+  assert.deepEqual(keys(), [first]);
+  assert.equal(cache.entries.get(first).value.financialsAt, body.cache.fetchedAt);
+});
+
 test('AI failures and a missing key fall back to filing commentary', async () => {
   const keyless = await call('/api/ai-analysis', { task: 'driverCommentary', ticker: 'TEST' });
   assert.equal(keyless.status, 200);
