@@ -50,6 +50,19 @@ test('quoteSummary handles absent and partial data without inventing estimates',
   });
 });
 
+test('quoteSummary keeps distinct estimate currencies without treating currency alone as an estimate', () => {
+  const trend = [
+    { period: '0y', earningsEstimate: { avg: raw(50), currency: 'TWD' },
+      revenueEstimate: { avg: raw(5000), estimateCurrency: 'USD' } },
+    { period: '+1y', estimateCurrency: 'EUR', earningsEstimate: { avg: raw(60) } }
+  ];
+  const { estimates } = parseQuoteSummary(reply({ earningsTrend: { trend } }));
+  assert.deepEqual(estimates.currentYear.eps, { ...emptyMetric, avg: 50, currency: 'TWD' });
+  assert.deepEqual(estimates.currentYear.revenue, { ...emptyMetric, avg: 5000, currency: 'USD' });
+  assert.deepEqual(estimates.nextYear.eps, { ...emptyMetric, avg: 60, currency: 'EUR' });
+  assert.equal(parseQuoteSummary(reply({ earningsTrend: { estimateCurrency: 'TWD', trend: [{ period: '0y' }] } })), null);
+});
+
 test('analysis HTML selects the matching JSON script and skips malformed or unrelated scripts', () => {
   const url = 'https://query1.finance.yahoo.com/v10/finance/quoteSummary/TEST?formatted=true&amp;modules=financialData';
   const data = JSON.stringify({ body: JSON.stringify(payload) });

@@ -153,21 +153,28 @@ function recommendation(key, mean, trend) {
   return key !== null || mean !== null || hasValues(counts) ? { key, mean, counts } : null;
 }
 
-function estimate(data) {
+const currencyCode = value => typeof value === 'string' && /^[A-Z]{3}$/.test(value) ? value : null;
+
+function estimate(data, fallbackCurrency) {
+  const currency = currencyCode(data?.currency) ?? currencyCode(data?.estimateCurrency) ?? fallbackCurrency;
   return {
     avg: finite(data?.avg?.raw),
     low: finite(data?.low?.raw),
     high: finite(data?.high?.raw),
-    analystCount: count(data?.numberOfAnalysts?.raw)
+    analystCount: count(data?.numberOfAnalysts?.raw),
+    ...(currency ? { currency } : {})
   };
 }
 
-function annualEstimate(trend, period) {
-  const entry = asArray(trend).find(row => row?.period === period);
+function annualEstimate(earningsTrend, period) {
+  const entry = asArray(earningsTrend?.trend).find(row => row?.period === period);
   if (!entry) return null;
-  const eps = estimate(entry.earningsEstimate);
-  const revenue = estimate(entry.revenueEstimate);
-  return hasValues(eps) || hasValues(revenue) ? { period, endDate: entry.endDate ?? null, eps, revenue } : null;
+  const currency = currencyCode(entry.estimateCurrency) ?? currencyCode(earningsTrend.estimateCurrency);
+  const eps = estimate(entry.earningsEstimate, currency);
+  const revenue = estimate(entry.revenueEstimate, currency);
+  return [...Object.values(eps), ...Object.values(revenue)].some(isNumber)
+    ? { period, endDate: entry.endDate ?? null, eps, revenue }
+    : null;
 }
 
 function parseQuoteSummary(payload) {
@@ -175,8 +182,8 @@ function parseQuoteSummary(payload) {
   const financial = data?.financialData;
   const mean = positive(financial?.targetMeanPrice?.raw);
   const median = positive(financial?.targetMedianPrice?.raw);
-  const currentYear = annualEstimate(data?.earningsTrend?.trend, '0y');
-  const nextYear = annualEstimate(data?.earningsTrend?.trend, '+1y');
+  const currentYear = annualEstimate(data?.earningsTrend, '0y');
+  const nextYear = annualEstimate(data?.earningsTrend, '+1y');
   if (mean === null && median === null && !currentYear && !nextYear) return null;
   return {
     mean,
