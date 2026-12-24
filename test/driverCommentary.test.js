@@ -6,7 +6,7 @@ delete process.env.CACHE_DIR;
 const app = require('../server');
 const { setFetch } = require('../src/http');
 const { cache } = require('../src/cache');
-const { parseFiling, selectExcerpts, latestFilings } = require('../src/filings');
+const { parseFiling, selectExcerpts, latestFilings, explainsMovement } = require('../src/filings');
 const { companyFacts, fakeFetch } = require('./fixtures');
 
 // dotenv may have loaded a developer's real keys when the app was required
@@ -215,6 +215,11 @@ test('a reported net working capital total is not added to its components', asyn
 test('a 10-Q older than the 10-K is ignored', () => {
   const recent = { ...submissions.filings.recent, form: ['8-K', '8-K', '10-K', '10-Q'] };
   assert.deepEqual(latestFilings({ filings: { recent } }, 1).map(f => f.form), ['10-K']);
+});
+
+test('a movement without a stated reason is not treated as an explanation', () => {
+  assert.equal(explainsMovement('Revenue increased 28% to $460 in fiscal 2025 compared to $360 in fiscal 2024.'), false);
+  assert.equal(explainsMovement(REVENUE), true);
 });
 
 test('filings without recognisable MD&A headings are read whole', () => {

@@ -138,8 +138,8 @@ function quote(text, topic) {
   return sentences.slice(start, start + 2).join(' ');
 }
 
-// Accounting policy text describes a balance without saying what moved it
-const explainsMovement = text => CHANGE.test(text);
+// A bare movement, or accounting policy text, does not say what drove it
+const explainsMovement = text => CHANGE.test(text) && CAUSAL.test(text);
 
 const LIMITS = { mdna: 3, footnotes: 1 };
 
