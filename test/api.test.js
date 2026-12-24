@@ -418,6 +418,23 @@ test('company supplements Yahoo estimates with an Alpha Vantage target without r
   assert.equal(median.targetSource, undefined);
 });
 
+test('company keeps Yahoo estimate currencies independent of the USD ADR quote', async () => {
+  useFetch([[/quoteSummary/, () => ({ body: { quoteSummary: { result: [{
+    financialData: { financialCurrency: 'TWD', targetMeanPrice: { raw: 60 } },
+    earningsTrend: { trend: [
+      { period: '0y', earningsEstimate: { avg: { raw: 10 }, earningsCurrency: 'USD' },
+        revenueEstimate: { avg: { raw: 3500 }, revenueCurrency: 'TWD' } },
+      { period: '+1y', revenueEstimate: { avg: { raw: 4000 } } }
+    ] }
+  }] } } })]]);
+  const { body } = await call('/api/company/TEST');
+  const { currency, estimates } = body.analystConsensus;
+  assert.equal(currency, 'USD');
+  assert.equal(estimates.currentYear.eps.currency, 'USD');
+  assert.equal(estimates.currentYear.revenue.currency, 'TWD');
+  assert.equal(estimates.nextYear.revenue.currency, 'TWD');
+});
+
 test('Finviz supplies consensus after the Yahoo API and analysis page fail', async () => {
   useFetch([
     [/quoteSummary|\/analysis\//, () => ({ status: 500 })],

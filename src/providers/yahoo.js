@@ -155,8 +155,9 @@ function recommendation(key, mean, trend) {
 
 const currencyCode = value => typeof value === 'string' && /^[A-Z]{3}$/.test(value) ? value : null;
 
-function estimate(data, fallbackCurrency) {
-  const currency = currencyCode(data?.currency) ?? currencyCode(data?.estimateCurrency) ?? fallbackCurrency;
+function estimate(data, providerCurrency, fallbackCurrency) {
+  const currency = currencyCode(providerCurrency) ?? currencyCode(data?.currency)
+    ?? currencyCode(data?.estimateCurrency) ?? fallbackCurrency;
   return {
     avg: finite(data?.avg?.raw),
     low: finite(data?.low?.raw),
@@ -166,12 +167,13 @@ function estimate(data, fallbackCurrency) {
   };
 }
 
-function annualEstimate(earningsTrend, period) {
+function annualEstimate(earningsTrend, period, financialCurrency) {
   const entry = asArray(earningsTrend?.trend).find(row => row?.period === period);
   if (!entry) return null;
-  const currency = currencyCode(entry.estimateCurrency) ?? currencyCode(earningsTrend.estimateCurrency);
-  const eps = estimate(entry.earningsEstimate, currency);
-  const revenue = estimate(entry.revenueEstimate, currency);
+  const currency = currencyCode(entry.estimateCurrency) ?? currencyCode(earningsTrend.estimateCurrency)
+    ?? currencyCode(financialCurrency);
+  const eps = estimate(entry.earningsEstimate, entry.earningsEstimate?.earningsCurrency, currency);
+  const revenue = estimate(entry.revenueEstimate, entry.revenueEstimate?.revenueCurrency, currency);
   return [...Object.values(eps), ...Object.values(revenue)].some(isNumber)
     ? { period, endDate: entry.endDate ?? null, eps, revenue }
     : null;
@@ -182,8 +184,8 @@ function parseQuoteSummary(payload) {
   const financial = data?.financialData;
   const mean = positive(financial?.targetMeanPrice?.raw);
   const median = positive(financial?.targetMedianPrice?.raw);
-  const currentYear = annualEstimate(data?.earningsTrend, '0y');
-  const nextYear = annualEstimate(data?.earningsTrend, '+1y');
+  const currentYear = annualEstimate(data?.earningsTrend, '0y', financial?.financialCurrency);
+  const nextYear = annualEstimate(data?.earningsTrend, '+1y', financial?.financialCurrency);
   if (mean === null && median === null && !currentYear && !nextYear) return null;
   return {
     mean,
