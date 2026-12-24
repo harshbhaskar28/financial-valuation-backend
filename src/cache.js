@@ -61,9 +61,11 @@ class TtlCache {
     };
   }
 
-  // Concurrent misses share one load; an expired value is served if reloading fails
-  async wrap(key, ttlMs, loader) {
-    const cached = this.read(key);
+  // Concurrent misses share one load; an expired value is served if reloading fails.
+  // isCurrent rejects a stored value that was derived from superseded inputs.
+  async wrap(key, ttlMs, loader, isCurrent = () => true) {
+    const stored = this.read(key);
+    const cached = stored && isCurrent(stored.value) ? stored : undefined;
     if (cached && cached.expiresAt > this.now()) return this.describe(cached, true);
 
     if (!this.pending.has(key)) {

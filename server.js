@@ -8,6 +8,7 @@ const { searchCompanies } = require('./src/search');
 const { getPeers } = require('./src/peers');
 const { getMacro } = require('./src/macro');
 const { runTask, runMessages } = require('./src/ai');
+const { getDriverCommentary } = require('./src/driverCommentary');
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -59,6 +60,12 @@ app.get('/api/macro', async (req, res) => {
   res.json({ ...value, cache: meta });
 });
 
+// Filing-backed P&L and FCF driver commentary; works without any API key
+app.get('/api/driver-commentary/:ticker', async (req, res) => {
+  const ticker = normalizeTicker(req.params.ticker);
+  res.json(await getDriverCommentary(ticker, { ai: req.query.ai !== 'false' }));
+});
+
 // Legacy FMP-style arrays: newest first, five years, unreported values as null
 const legacyStatement = (section, pick) => async (req, res) => {
   const { value } = await getFinancials(normalizeTicker(req.params.ticker));
@@ -106,6 +113,17 @@ app.post('/api/ai-analysis', async (req, res) => {
   const body = req.body || {};
   if (body.messages) {
     return res.json(await runMessages(body));
+  }
+  if (body.task === 'driverCommentary') {
+    const ticker = normalizeTicker(body.ticker);
+    const result = await getDriverCommentary(ticker, { ai: body.ai !== false, model: body.model });
+    return res.json({
+      task: body.task,
+      ticker,
+      provider: result.provider,
+      model: result.model,
+      result
+    });
   }
   res.json(await runTask(body));
 });

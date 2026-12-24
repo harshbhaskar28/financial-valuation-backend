@@ -228,11 +228,15 @@ async function getFinancials(ticker, { splits } = {}) {
   return financials && { ...financials, sharesOutstanding: latestSharesOutstanding(facts) };
 }
 
+async function getSubmissions(cik) {
+  const id = String(cik).padStart(10, '0');
+  return getJson(`https://data.sec.gov/submissions/CIK${id}.json`, { headers: headers() });
+}
+
 async function getProfile(ticker) {
   const company = await findCompany(ticker);
   if (!company) return null;
-  const id = String(company.cik).padStart(10, '0');
-  const data = await getJson(`https://data.sec.gov/submissions/CIK${id}.json`, { headers: headers() });
+  const data = await getSubmissions(company.cik);
   return {
     name: data.name,
     exchange: data.exchanges?.[0] || null,
@@ -241,4 +245,7 @@ async function getProfile(ticker) {
   };
 }
 
-module.exports = { parseCompanyFacts, latestSharesOutstanding, getDirectory, findCompany, getFinancials, getProfile };
+module.exports = {
+  parseCompanyFacts, latestSharesOutstanding, getDirectory, findCompany, getFinancials, getProfile,
+  headers, getCompanyFacts, getSubmissions, indexFacts, annualValue, discreteQuarterValue, firstDefined
+};
