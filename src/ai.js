@@ -95,7 +95,7 @@ function summarize(company) {
 async function runTask({ task, ticker, question, model }) {
   const definition = Object.hasOwn(TASKS, task) ? TASKS[task] : null;
   if (!definition) {
-    throw new ApiError(400, 'INVALID_REQUEST', `Send "messages", or "task" set to one of: ${Object.keys(TASKS).join(', ')}`);
+    throw new ApiError(400, 'INVALID_REQUEST', `Send "messages", or "task" set to one of: ${[...Object.keys(TASKS), 'driverCommentary'].join(', ')}`);
   }
   const symbol = normalizeTicker(ticker);
   if (task === 'qa' && !(typeof question === 'string' && question.trim())) {
@@ -129,4 +129,4 @@ async function runTask({ task, ticker, question, model }) {
   return { task, ticker: symbol, provider: 'anthropic', model: usedModel, result };
 }
 
-module.exports = { runTask, callAnthropic, TASKS };
+module.exports = { runTask, callAnthropic, TASKS, DEFAULT_MODEL };
