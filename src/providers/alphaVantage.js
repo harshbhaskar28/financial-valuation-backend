@@ -59,7 +59,7 @@ function mapReport(income = {}, balance = {}, cash = {}) {
 }
 
 function mergeReports(statements, key, period, limit) {
-  const [income, balance, cash] = statements.map(s => new Map((s[key] || []).map(r => [r.fiscalDateEnding, r])));
+  const [income, balance, cash] = [0, 1, 2].map(i => new Map((statements[i]?.[key] || []).map(r => [r.fiscalDateEnding, r])));
   return [...income.keys()].sort().reverse().slice(0, limit)
     .map(date => buildPeriod(date, period, mapReport(income.get(date), balance.get(date), cash.get(date))));
 }
@@ -67,13 +67,21 @@ function mergeReports(statements, key, period, limit) {
 async function getFinancials(symbol) {
   if (!configured()) return null;
   const statements = [];
+  let partial = false;
   for (const fn of ['INCOME_STATEMENT', 'BALANCE_SHEET', 'CASH_FLOW']) {
-    statements.push(await query({ function: fn, symbol }));
+    try {
+      statements.push(await query({ function: fn, symbol }));
+    } catch (error) {
+      if (!statements.length || error.status !== 429) throw error;
+      partial = true;
+      break;
+    }
   }
   const annual = mergeReports(statements, 'annualReports', 'FY', 10);
   if (!annual.length) return null;
   return {
     source: 'alpha-vantage',
+    partial,
     currency: statements[0].annualReports[0].reportedCurrency || null,
     annual,
     quarterly: mergeReports(statements, 'quarterlyReports', 'Q', 12)

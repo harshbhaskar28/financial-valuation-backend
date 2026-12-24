@@ -264,3 +264,19 @@ test('share count falls back to Yahoo when EDGAR has no consolidated figure', as
   assert.equal(body.financials.source, 'sec-edgar');
   assert.equal(body.quote.marketCap, 10000);
 });
+
+test('a rate limit keeps the Alpha Vantage statements already fetched', async t => {
+  process.env.ALPHA_VANTAGE_API_KEY = 'k';
+  t.after(() => delete process.env.ALPHA_VANTAGE_API_KEY);
+  useFetch([
+    [/INCOME_STATEMENT/, () => ({ body: { annualReports: [{ fiscalDateEnding: '2025-12-31', totalRevenue: '9' }] } })],
+    [/alphavantage/, () => ({ body: { Note: 'rate limit' } })],
+    [/company_tickers|fundamentals-timeseries/, () => ({ status: 500 })]
+  ]);
+  const { body } = await call('/api/company/TEST');
+  assert.equal(body.financials.source, 'alpha-vantage');
+  assert.equal(body.financials.annual[0].incomeStatement.revenue, 9);
+  assert.deepEqual(body.financials.missingStatements, ['balanceSheet', 'cashFlow']);
+  const { fetchedAt, expiresAt } = body.cache.financials;
+  assert.equal(Date.parse(expiresAt) - Date.parse(fetchedAt), 5 * 60 * 1000);
+});

@@ -70,7 +70,7 @@ class TtlCache {
       const load = (async () => {
         const value = await loader();
         const fetchedAt = this.now();
-        const entry = { value, fetchedAt, expiresAt: fetchedAt + ttlMs };
+        const entry = { value, fetchedAt, expiresAt: fetchedAt + (typeof ttlMs === 'function' ? ttlMs(value) : ttlMs) };
         this.write(key, entry);
         return entry;
       })().finally(() => this.pending.delete(key));
@@ -99,6 +99,7 @@ const TTL = {
   search: HOUR,
   macro: HOUR,
   financials: 12 * HOUR,
+  partial: 5 * MINUTE,
   profile: 24 * HOUR,
   reference: 24 * HOUR
 };

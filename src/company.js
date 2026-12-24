@@ -16,12 +16,22 @@ function getQuote(ticker) {
 }
 
 function getFinancials(ticker) {
-  return cache.wrap(`financials:${ticker}`, TTL.financials, async () => {
+  return cache.wrap(`financials:${ticker}`, value => (value.partial ? TTL.partial : TTL.financials), async () => {
+    // A rate-limited Alpha Vantage bundle is kept only if no other source has the statements
+    let partial = null;
     const financials = await firstSuccessful([
-      () => alphaVantage.getFinancials(ticker),
+      async () => {
+        const result = await alphaVantage.getFinancials(ticker);
+        if (!result?.partial) return result;
+        partial = result;
+        return null;
+      },
       async () => sec.getFinancials(ticker, { splits: await optional(yahoo.getSplits(ticker)) || [] }),
       () => yahoo.getFinancials(ticker)
-    ], `financial statements for ${ticker}`);
+    ], `financial statements for ${ticker}`).catch(error => {
+      if (partial) return partial;
+      throw error;
+    });
     // Filers with several share classes (e.g. Visa) report no consolidated share count to EDGAR
     if (financials.source === 'sec-edgar' && !financials.quarterly[0]?.incomeStatement.dilutedShares) {
       const fallback = await optional(yahoo.getFinancials(ticker));
