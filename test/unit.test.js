@@ -66,8 +66,7 @@ test('SEC facts derive Q4 and discrete quarterly cash flow', () => {
 });
 
 test('LTM sums flows and takes the latest balance sheet', () => {
-  const { quarterly, annual } = parseCompanyFacts(companyFacts(), { now });
-  const ltm = computeLtm(quarterly, annual);
+  const ltm = computeLtm(parseCompanyFacts(companyFacts(), { now }).quarterly);
   assert.equal(ltm.period, 'LTM');
   assert.equal(ltm.incomeStatement.revenue, 460);
   assert.equal(ltm.incomeStatement.eps.toFixed(2), '0.78');
@@ -163,14 +162,14 @@ test('EPS is only derived from period-average diluted shares', () => {
   assert.equal(mapReport({ netIncome: '100' }, { commonStockSharesOutstanding: '50' }).sharesArePeriodAverage, undefined);
 });
 
-test('LTM EPS rolls the fiscal year forward when a quarter has no EPS', () => {
+test('LTM EPS needs all four trailing quarters', () => {
   const period = (date, eps) => buildPeriod(date, 'Q', { eps, netIncome: 1 });
-  const quarterly = [
-    period('2026-03-31', 3), period('2025-12-31', null), period('2025-09-30', 2),
+  const quarters = fourth => [
+    period('2026-03-31', 3), period('2025-12-31', fourth), period('2025-09-30', 2),
     period('2025-06-30', 2), period('2025-03-31', 1)
   ];
-  assert.equal(computeLtm(quarterly, [period('2025-12-31', 8)]).incomeStatement.eps, 10);
-  assert.equal(computeLtm(quarterly).incomeStatement.eps, null);
+  assert.equal(computeLtm(quarters(1)).incomeStatement.eps, 8);
+  assert.equal(computeLtm(quarters(null)).incomeStatement.eps, null);
 });
 
 test('a Q4 with only a full-year share average gets no derived EPS', () => {
@@ -178,9 +177,9 @@ test('a Q4 with only a full-year share average gets no derived EPS', () => {
   const shares = facts.facts['us-gaap'].WeightedAverageNumberOfDilutedSharesOutstanding.units.shares;
   shares.splice(shares.findIndex(f => f.start === '2025-10-01'), 1);
   shares.find(f => f.form === '10-K').end = '2025-12-31';
-  const { quarterly, annual } = parseCompanyFacts(facts, { now });
+  const { quarterly } = parseCompanyFacts(facts, { now });
   assert.equal(quarterly[0].incomeStatement.eps, null);
-  assert.equal(computeLtm(quarterly, annual).incomeStatement.eps, annual[0].incomeStatement.eps);
+  assert.equal(computeLtm(quarterly).incomeStatement.eps, null);
 });
 
 test('reported EBIT is preferred over operating income', () => {
