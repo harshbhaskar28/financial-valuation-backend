@@ -149,3 +149,8 @@ test('market values are withheld when they would be wrong', () => {
   const otherClass = financials({ annual: [{ incomeStatement: { netIncome: 5000 }, balanceSheet: {} }] });
   assert.equal(buildQuote(quote, null, otherClass).sharesOutstanding, null);
 });
+
+test('Alpha Vantage reported total debt wins over a component sum', () => {
+  assert.equal(mapReport({}, { longTermDebt: '80', shortLongTermDebtTotal: '100' }).totalDebt, 100);
+  assert.equal(mapReport({}, { shortTermDebt: '20', longTermDebt: '80', shortLongTermDebtTotal: 'None' }).totalDebt, 100);
+});

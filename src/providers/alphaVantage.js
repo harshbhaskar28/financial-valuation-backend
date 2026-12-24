@@ -45,8 +45,8 @@ function mapReport(income = {}, balance = {}, cash = {}) {
     accountsPayable: num(balance.currentAccountsPayable),
     shortTermDebt: num(balance.shortTermDebt),
     longTermDebt: num(balance.longTermDebtNoncurrent) ?? num(balance.longTermDebt),
-    totalDebt: add(num(balance.shortTermDebt), num(balance.longTermDebtNoncurrent) ?? num(balance.longTermDebt))
-      ?? num(balance.shortLongTermDebtTotal),
+    totalDebt: num(balance.shortLongTermDebtTotal)
+      ?? add(num(balance.shortTermDebt), num(balance.longTermDebtNoncurrent) ?? num(balance.longTermDebt)),
     totalCurrentLiabilities: num(balance.totalCurrentLiabilities),
     totalLiabilities: num(balance.totalLiabilities),
     totalEquity: num(balance.totalShareholderEquity),
