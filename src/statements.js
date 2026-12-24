@@ -32,7 +32,7 @@ function buildPeriod(date, period, raw) {
   v.costOfRevenue ??= subtract(v.revenue, v.grossProfit);
   v.operatingExpenses ??= subtract(v.grossProfit, v.ebit);
   if (!isNumber(v.ebit) && isNumber(v.costOfRevenue)) {
-    v.ebit = isNumber(v.interestExpense) ? add(v.incomeBeforeTax, v.interestExpense) : null;
+    v.ebit = isNumber(v.incomeBeforeTax) && isNumber(v.interestExpense) ? v.incomeBeforeTax + v.interestExpense : null;
   }
   if (!isNumber(v.ebitda) && isNumber(v.ebit) && isNumber(v.depreciationAndAmortization)) {
     v.ebitda = v.ebit + v.depreciationAndAmortization;

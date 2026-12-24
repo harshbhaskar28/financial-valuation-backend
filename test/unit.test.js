@@ -191,3 +191,9 @@ test('reported EBIT is preferred over operating income', () => {
   assert.equal(ebit([series('annualOperatingIncome', 10), series('annualEBIT', 12)]), 12);
   assert.equal(ebit([series('annualOperatingIncome', 10)]), 10);
 });
+
+test('EBIT is not derived from interest expense alone', () => {
+  const ebit = extra => buildPeriod('2025-12-31', 'FY', { costOfRevenue: 5, interestExpense: 3, ...extra }).incomeStatement.ebit;
+  assert.equal(ebit(), null);
+  assert.equal(ebit({ incomeBeforeTax: 10 }), 13);
+});
