@@ -265,7 +265,9 @@ test('with a key, AI commentary replaces the excerpts text and only cites real e
   );
   assert.equal(driver(body, 'cost').generatedBy, 'filing-excerpts');
   assert.deepEqual([body.provider, body.fallback, body.label], ['anthropic', false, null]);
-  assert.deepEqual(body.categories.revenue.bullets.map(b => [b.text, b.sourceType]), [['Volume and price.', 'financials']]);
+  assert.deepEqual(body.categories.revenue.bullets, [
+    { text: 'Volume and price.', sourceType: 'other', sourceLabel: 'AI commentary (no filing excerpt cited)' }
+  ]);
   await call('/api/driver-commentary/TEST');
   assert.equal(aiCalls().length, 1);
 

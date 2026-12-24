@@ -222,6 +222,7 @@ const CATEGORIES = {
 };
 
 const LABEL = 'SEC filing excerpts and reported figures (not AI-generated)';
+const UNCITED = { sourceType: 'other', sourceLabel: 'AI commentary (no filing excerpt cited)' };
 
 const signed = value => (value > 0 ? '+' : '');
 const impactOf = value => (!isNumber(value) ? null : value > 0 ? 'positive' : value < 0 ? 'negative' : 'neutral');
@@ -263,7 +264,7 @@ function bulletsFor(driver, data) {
 
   if (driver.generatedBy === 'ai') {
     const cited = cite(driver.excerpts.filter(e => driver.citations.includes(e.id)));
-    return [{ text: driver.commentary, ...(cited.length ? filingAttribution(cited) : reported) }];
+    return [{ text: driver.commentary, ...(cited.length ? filingAttribution(cited) : UNCITED) }];
   }
   const definition = DRIVERS.find(d => d.key === driver.key);
   return [
