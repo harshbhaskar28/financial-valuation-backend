@@ -91,7 +91,10 @@ function buildConsensus(targets, profile, currency) {
   if (targets) {
     const consensus = { ...targets.value, currency, asOf: targets.meta.fetchedAt };
     if (consensus.mean == null && consensus.median == null && mean > 0) {
-      return { ...consensus, mean, targetSource: 'alpha-vantage', targetAsOf: profile.meta.fetchedAt };
+      return {
+        ...consensus, mean, high: null, low: null, analystCount: null,
+        targetSource: 'alpha-vantage', targetAsOf: profile.meta.fetchedAt
+      };
     }
     return consensus;
   }

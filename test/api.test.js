@@ -388,7 +388,9 @@ test('Yahoo analysis page supplies estimates even when analyst targets are missi
 
 test('company supplements Yahoo estimates with an Alpha Vantage target without replacing a Yahoo median', async () => {
   process.env.ALPHA_VANTAGE_API_KEY = 'k';
-  let financialData;
+  let financialData = {
+    targetHighPrice: { raw: 70 }, targetLowPrice: { raw: 40 }, numberOfAnalystOpinions: { raw: 12 }
+  };
   const overrides = [
     [/quoteSummary/, () => ({ body: { quoteSummary: { result: [{
       financialData,
@@ -403,14 +405,16 @@ test('company supplements Yahoo estimates with an Alpha Vantage target without r
   assert.equal(body.analystConsensus.source, 'yahoo');
   assert.equal(body.analystConsensus.targetSource, 'alpha-vantage');
   assert.equal(body.analystConsensus.targetAsOf, body.cache.profile.fetchedAt);
+  assert.deepEqual([body.analystConsensus.high, body.analystConsensus.low, body.analystConsensus.analystCount], [null, null, null]);
   assert.equal(body.analystConsensus.estimates.currentYear.eps.avg, -1);
   assert.ok(!body.warnings.includes('Analyst price targets unavailable'));
 
-  financialData = { targetMedianPrice: { raw: 60 } };
+  financialData = { ...financialData, targetMedianPrice: { raw: 60 } };
   useFetch(overrides);
   const median = (await call('/api/company/TEST')).body.analystConsensus;
   assert.equal(median.mean, null);
   assert.equal(median.median, 60);
+  assert.deepEqual([median.high, median.low, median.analystCount], [70, 40, 12]);
   assert.equal(median.targetSource, undefined);
 });
 

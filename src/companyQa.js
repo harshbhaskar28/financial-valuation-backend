@@ -100,13 +100,9 @@ function financialEvidence(company, cik) {
     Object.entries({ name: profile.name, exchange: profile.exchange, sector: profile.sector, industry: profile.industry, description: profile.description })
       .filter(([, value]) => value).map(([key, value]) => metric(humanize(key), clip(value, 500))));
   if (consensus) {
-    if (consensus.targetSource) add('Analyst consensus target', consensus.targetSource, consensus.targetSource,
-      fields({ mean: 'Mean analyst price target' }, consensus, consensus.currency));
-    add('Analyst consensus', consensus.source, consensus.source, [
-      ...fields({
-        ...(!consensus.targetSource && { mean: 'Mean analyst price target' }),
-        median: 'Median analyst price target', high: 'High analyst price target', low: 'Low analyst price target'
-      }, consensus, consensus.currency),
+    const source = consensus.targetSource ?? consensus.source;
+    add('Analyst consensus', source, source, [
+      ...fields({ mean: 'Mean analyst price target', median: 'Median analyst price target', high: 'High analyst price target', low: 'Low analyst price target' }, consensus, consensus.currency),
       ...fields({ analystCount: 'Analyst count' }, consensus)
     ]);
   }
