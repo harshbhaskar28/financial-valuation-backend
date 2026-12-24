@@ -79,15 +79,21 @@ function getProfile(ticker) {
 }
 
 function getAnalystTargets(ticker) {
-  return cache.wrap(`targets:${ticker}`, TTL.targets, () => yahoo.getAnalystTargets(ticker));
+  return cache.wrap(`consensus:${ticker}`, TTL.targets, async () => {
+    const data = await yahoo.getAnalystTargets(ticker);
+    if (!data) throw new ApiError(502, 'UPSTREAM_ERROR', 'Analyst consensus unavailable');
+    return data;
+  });
 }
 
-// Alpha Vantage publishes only the mean target, so it backs up Yahoo for that figure alone
 function buildConsensus(targets, profile, currency) {
-  const fallback = profile?.analystTargetPrice;
-  if (targets) return { ...targets, currency, source: 'yahoo' };
-  if (!fallback) return null;
-  return { mean: fallback, median: null, high: null, low: null, analystCount: null, currency, source: 'alpha-vantage' };
+  if (targets) return { ...targets.value, currency, asOf: targets.meta.fetchedAt };
+  const mean = profile?.value.analystTargetPrice;
+  if (!(mean > 0)) return null;
+  return {
+    mean, median: null, high: null, low: null, analystCount: null, currency, source: 'alpha-vantage',
+    asOf: profile.meta.fetchedAt, recommendation: null, estimates: null
+  };
 }
 
 // The cover-page count misses share classes for some filers, so it must agree with diluted shares
@@ -159,11 +165,16 @@ async function getCompany(ticker) {
   const market = buildQuote(quote?.value, profile?.value, data);
   if (market.price && !market.sharesOutstanding) warnings.push('Shares outstanding unavailable');
   else if (market.marketCap && data && !market.enterpriseValue) warnings.push('Enterprise value not computed: lender, or debt or cash not reported');
-  const analystConsensus = buildConsensus(targets?.value, profile?.value, market.currency);
-  if (!analystConsensus) warnings.push('Analyst price targets unavailable');
+  const analystConsensus = buildConsensus(targets, profile, market.currency);
+  if (analystConsensus?.mean == null && analystConsensus?.median == null) warnings.push('Analyst price targets unavailable');
   return {
     ticker,
     analystConsensus,
+    analystConsensusMeta: {
+      status: analystConsensus ? 'available' : 'unavailable',
+      source: analystConsensus?.source ?? 'none',
+      checkedAt: analystConsensus?.asOf ?? new Date().toISOString()
+    },
     profile: {
       name: profile?.value.name || quote?.value.name || ticker,
       exchange: profile?.value.exchange || quote?.value.exchange || null,

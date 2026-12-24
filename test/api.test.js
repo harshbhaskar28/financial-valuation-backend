@@ -331,11 +331,16 @@ const creditError = () => ({
 test('company exposes analyst consensus targets and caches them', async () => {
   const { body } = await call('/api/company/TEST');
   assert.deepEqual(body.analystConsensus, {
-    mean: 60, median: 62, high: 75, low: 40, analystCount: 12, currency: 'USD', source: 'yahoo'
+    mean: 60, median: 62, high: 75, low: 40, analystCount: 12, currency: 'USD', source: 'yahoo',
+    asOf: body.cache.analystConsensus.fetchedAt, recommendation: null, estimates: null
+  });
+  assert.deepEqual(body.analystConsensusMeta, {
+    status: 'available', source: 'yahoo', checkedAt: body.analystConsensus.asOf
   });
   assert.equal(body.cache.analystConsensus.hit, false);
   const request = fetch.calls.find(c => c.url.includes('quoteSummary'));
   assert.match(request.url, /crumb=crumb/);
+  assert.equal(new URL(request.url).searchParams.get('modules'), 'financialData,recommendationTrend,earningsTrend');
   assert.equal(request.options.headers.Cookie, 'A3=cookie');
   assert.equal((await call('/api/company/TEST')).body.cache.analystConsensus.hit, true);
 });
@@ -351,11 +356,60 @@ test('an expired Yahoo crumb is renewed once', async () => {
   assert.equal(attempts, 2);
 });
 
+test('Yahoo consensus tries query2 when query1 fails', async () => {
+  useFetch([[/query1\.finance\.yahoo\.com\/v10/, () => ({ status: 429 })]]);
+  const { body } = await call('/api/company/TEST');
+  assert.equal(body.analystConsensus.mean, 60);
+  assert.ok(fetch.calls.some(({ url }) => url.includes('query2.finance.yahoo.com/v10/finance/quoteSummary')));
+  assert.ok(!fetch.calls.some(({ url }) => url.includes('/analysis/') || url.includes('finviz.com')));
+});
+
+test('Yahoo analysis page supplies estimates even when analyst targets are missing', async () => {
+  const payload = { quoteSummary: { result: [{
+    earningsTrend: { trend: [{ period: '0y', endDate: '2027-12-31', earningsEstimate: { avg: { raw: -1 } } }] }
+  }] } };
+  useFetch([
+    [/\/v10\/finance\/quoteSummary/, () => ({ status: 500 })],
+    [/finance\.yahoo\.com\/quote\/TEST\/analysis\//, () => ({
+      body: `<script type="application/json" data-url="https://query1.finance.yahoo.com/v10/finance/quoteSummary/TEST">${JSON.stringify({ body: JSON.stringify(payload) })}</script>`
+    })]
+  ]);
+  const { body } = await call('/api/company/TEST');
+  assert.equal(body.analystConsensus.mean, null);
+  assert.equal(body.analystConsensus.estimates.currentYear.eps.avg, -1);
+  assert.equal(body.analystConsensusMeta.status, 'available');
+  assert.ok(body.warnings.includes('Analyst price targets unavailable'));
+  assert.ok(!fetch.calls.some(({ url, options }) => url.includes('/analysis/') && options.headers.Cookie));
+  assert.ok(!fetch.calls.some(({ url }) => url.includes('finviz.com')));
+  const memo = await call('/api/ai-analysis', { task: 'memo', ticker: 'TEST' });
+  assert.match(memo.body.result.valuationTakeaway, /targets are unavailable/);
+});
+
+test('Finviz supplies consensus after the Yahoo API and analysis page fail', async () => {
+  useFetch([
+    [/quoteSummary|\/analysis\//, () => ({ status: 500 })],
+    [/finviz\.com\/quote\.ashx\?t=TEST/, () => ({
+      body: '<tr><td>Target Price</td><td>57.50</td><td>Recom</td><td>2.25</td><td>EPS next Y</td><td>-1.10</td></tr>'
+    })]
+  ]);
+  const { body } = await call('/api/company/TEST');
+  assert.equal(body.analystConsensus.mean, 57.5);
+  assert.equal(body.analystConsensus.recommendation.mean, 2.25);
+  assert.equal(body.analystConsensus.estimates.nextYear.eps.avg, -1.10);
+  assert.deepEqual(body.analystConsensusMeta, {
+    status: 'available', source: 'finviz', checkedAt: body.analystConsensus.asOf
+  });
+});
+
 test('analyst targets fall back to the Alpha Vantage mean, else null with a warning', async () => {
   useFetch([[/quoteSummary/, () => ({ status: 500 })]]);
   const missing = (await call('/api/company/TEST')).body;
   assert.equal(missing.analystConsensus, null);
   assert.ok(missing.warnings.includes('Analyst price targets unavailable'));
+  assert.deepEqual(missing.analystConsensusMeta, {
+    status: 'unavailable', source: 'none',
+    checkedAt: new Date(missing.analystConsensusMeta.checkedAt).toISOString()
+  });
 
   process.env.ALPHA_VANTAGE_API_KEY = 'k';
   useFetch([
@@ -363,8 +417,13 @@ test('analyst targets fall back to the Alpha Vantage mean, else null with a warn
     [/OVERVIEW/, () => ({ body: { Name: 'Test Co', AnalystTargetPrice: '57.5' } })],
     [/alphavantage/, () => ({ body: {} })]
   ]);
-  assert.deepEqual((await call('/api/company/TEST')).body.analystConsensus, {
-    mean: 57.5, median: null, high: null, low: null, analystCount: null, currency: 'USD', source: 'alpha-vantage'
+  const { body } = await call('/api/company/TEST');
+  assert.deepEqual(body.analystConsensus, {
+    mean: 57.5, median: null, high: null, low: null, analystCount: null, currency: 'USD', source: 'alpha-vantage',
+    asOf: body.cache.profile.fetchedAt, recommendation: null, estimates: null
+  });
+  assert.deepEqual(body.analystConsensusMeta, {
+    status: 'available', source: 'alpha-vantage', checkedAt: body.analystConsensus.asOf
   });
 });
 

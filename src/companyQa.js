@@ -79,6 +79,7 @@ function modelEvidence(context, company) {
 function providerUrl(source, ticker, cik) {
   const quote = `https://finance.yahoo.com/quote/${encodeURIComponent(ticker)}`;
   if (source === 'yahoo') return quote;
+  if (source === 'finviz') return `https://finviz.com/quote.ashx?t=${encodeURIComponent(ticker)}`;
   if (source === 'sec-edgar' && cik) return `https://data.sec.gov/api/xbrl/companyfacts/CIK${String(cik).padStart(10, '0')}.json`;
   if (source === 'alpha-vantage') return 'https://www.alphavantage.co/';
   return null;
