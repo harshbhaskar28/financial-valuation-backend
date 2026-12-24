@@ -87,8 +87,14 @@ function getAnalystTargets(ticker) {
 }
 
 function buildConsensus(targets, profile, currency) {
-  if (targets) return { ...targets.value, currency, asOf: targets.meta.fetchedAt };
   const mean = profile?.value.analystTargetPrice;
+  if (targets) {
+    const consensus = { ...targets.value, currency, asOf: targets.meta.fetchedAt };
+    if (consensus.mean == null && consensus.median == null && mean > 0) {
+      return { ...consensus, mean, targetSource: 'alpha-vantage', targetAsOf: profile.meta.fetchedAt };
+    }
+    return consensus;
+  }
   if (!(mean > 0)) return null;
   return {
     mean, median: null, high: null, low: null, analystCount: null, currency, source: 'alpha-vantage',

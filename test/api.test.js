@@ -385,6 +385,34 @@ test('Yahoo analysis page supplies estimates even when analyst targets are missi
   assert.match(memo.body.result.valuationTakeaway, /targets are unavailable/);
 });
 
+test('company supplements Yahoo estimates with an Alpha Vantage target without replacing a Yahoo median', async () => {
+  process.env.ALPHA_VANTAGE_API_KEY = 'k';
+  let financialData;
+  const overrides = [
+    [/quoteSummary/, () => ({ body: { quoteSummary: { result: [{
+      financialData,
+      earningsTrend: { trend: [{ period: '0y', earningsEstimate: { avg: { raw: -1 } } }] }
+    }] } } })],
+    [/OVERVIEW/, () => ({ body: { Name: 'Test Co', AnalystTargetPrice: '57.5' } })],
+    [/alphavantage/, () => ({ body: {} })]
+  ];
+  useFetch(overrides);
+  const { body } = await call('/api/company/TEST');
+  assert.equal(body.analystConsensus.mean, 57.5);
+  assert.equal(body.analystConsensus.source, 'yahoo');
+  assert.equal(body.analystConsensus.targetSource, 'alpha-vantage');
+  assert.equal(body.analystConsensus.targetAsOf, body.cache.profile.fetchedAt);
+  assert.equal(body.analystConsensus.estimates.currentYear.eps.avg, -1);
+  assert.ok(!body.warnings.includes('Analyst price targets unavailable'));
+
+  financialData = { targetMedianPrice: { raw: 60 } };
+  useFetch(overrides);
+  const median = (await call('/api/company/TEST')).body.analystConsensus;
+  assert.equal(median.mean, null);
+  assert.equal(median.median, 60);
+  assert.equal(median.targetSource, undefined);
+});
+
 test('Finviz supplies consensus after the Yahoo API and analysis page fail', async () => {
   useFetch([
     [/quoteSummary|\/analysis\//, () => ({ status: 500 })],

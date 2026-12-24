@@ -98,10 +98,17 @@ function financialEvidence(company, cik) {
   add('Company profile', 'Company data', null,
     Object.entries({ name: profile.name, exchange: profile.exchange, sector: profile.sector, industry: profile.industry, description: profile.description })
       .filter(([, value]) => value).map(([key, value]) => metric(humanize(key), clip(value, 500))));
-  if (consensus) add('Analyst consensus', consensus.source, consensus.source, [
-    ...fields({ mean: 'Mean analyst price target', median: 'Median analyst price target', high: 'High analyst price target', low: 'Low analyst price target' }, consensus, consensus.currency),
-    ...fields({ analystCount: 'Analyst count' }, consensus)
-  ]);
+  if (consensus) {
+    if (consensus.targetSource) add('Analyst consensus target', consensus.targetSource, consensus.targetSource,
+      fields({ mean: 'Mean analyst price target' }, consensus, consensus.currency));
+    add('Analyst consensus', consensus.source, consensus.source, [
+      ...fields({
+        ...(!consensus.targetSource && { mean: 'Mean analyst price target' }),
+        median: 'Median analyst price target', high: 'High analyst price target', low: 'Low analyst price target'
+      }, consensus, consensus.currency),
+      ...fields({ analystCount: 'Analyst count' }, consensus)
+    ]);
+  }
   for (const period of [financials.ltm, ...financials.annual.slice(0, 3)].filter(Boolean)) {
     const label = period.period === 'LTM' ? 'LTM financials' : 'Annual financial statements';
     const facts = Object.entries(SECTIONS).flatMap(([section, keys]) => keys.flatMap(key => {
