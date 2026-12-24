@@ -21,6 +21,11 @@ const FLOWS = {
   incomeBeforeTax: ['IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest', 'IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments'],
   incomeTaxExpense: ['IncomeTaxExpenseBenefit'],
   netIncome: ['NetIncomeLoss', 'ProfitLoss'],
+  netInterestIncome: ['InterestIncomeExpenseNet', 'NetInterestIncome'],
+  noninterestIncome: ['NoninterestIncome'],
+  noninterestExpense: ['NoninterestExpense'],
+  provisionForCreditLosses: ['ProvisionForLoanLeaseAndOtherLosses', 'ProvisionForLoanAndLeaseLosses', 'ProvisionForCreditLosses'],
+  netIncomeToCommon: ['NetIncomeLossAvailableToCommonStockholdersBasic', 'NetIncomeLossAvailableToCommonStockholdersDiluted'],
   depreciationAndAmortization: ['DepreciationDepletionAndAmortization', 'DepreciationAmortizationAndAccretionNet', 'DepreciationAndAmortization'],
   depreciation: ['Depreciation'],
   amortization: ['AmortizationOfIntangibleAssets'],
@@ -53,11 +58,14 @@ const INSTANTS = {
   longTermDebtTotal: ['LongTermDebt', 'LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities'],
   totalCurrentLiabilities: ['LiabilitiesCurrent'],
   totalLiabilities: ['Liabilities'],
-  preferredStock: ['PreferredStockValue'],
+  preferredStock: ['PreferredStockValue', 'PreferredStockValueOutstanding', 'PreferredStockIncludingAdditionalPaidInCapitalNetOfDiscount'],
   minorityInterest: ['MinorityInterest'],
   totalEquity: ['StockholdersEquity', 'StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest'],
   equityWithNoncontrolling: ['StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest'],
-  liabilitiesAndEquity: ['LiabilitiesAndStockholdersEquity']
+  liabilitiesAndEquity: ['LiabilitiesAndStockholdersEquity'],
+  goodwill: ['Goodwill'],
+  intangibleAssets: ['IntangibleAssetsNetExcludingGoodwill', 'FiniteLivedIntangibleAssetsNet', 'OtherIntangibleAssetsNet'],
+  deposits: ['Deposits']
 };
 
 const days = (from, to) => (Date.parse(to) - Date.parse(from)) / 86400000;
