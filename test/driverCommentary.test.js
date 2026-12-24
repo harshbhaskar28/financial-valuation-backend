@@ -126,6 +126,22 @@ const line = (lines, key) => lines.find(l => l.key === key);
 const anthropic = body => [/anthropic/, () => ({ body })];
 const aiCalls = () => fetch.calls.filter(c => c.url.includes('anthropic'));
 
+test('reports dollar changes rather than percentages when cash flow turns negative', async () => {
+  useFetch([/companyfacts/, () => {
+    const data = facts();
+    const cashFlows = data.facts['us-gaap'].NetCashProvidedByUsedInOperatingActivities.units.USD;
+    cashFlows.find(item => item.form === '10-K' && item.end === '2025-12-31').val = -50;
+    return { body: data };
+  }]);
+  const { status, body } = await call('/api/driver-commentary/test');
+  assert.equal(status, 200);
+  const cashFlow = line(driver(body, 'fcf').metrics, 'operatingCashFlow').annual;
+  assert.deepEqual(cashFlow, { current: -50, prior: 100, change: -150, changePct: null });
+  assert.match(body.categories.capexAndFcf.bullets.map(bullet => bullet.text).join(' '), /operating cash flow decreased \$150 to -\$50 \(prior: \$100\)/);
+  assert.equal(body.categories.capexAndFcf.metricBadge, null);
+  assert.equal(body.categories.capexAndFcf.impact, 'negative');
+});
+
 test('keyless commentary covers every driver with filing attribution', async () => {
   const { status, body } = await call('/api/driver-commentary/test');
   assert.equal(status, 200);
