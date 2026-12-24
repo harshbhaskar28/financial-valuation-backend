@@ -280,3 +280,33 @@ test('a rate limit keeps the Alpha Vantage statements already fetched', async t 
   const { fetchedAt, expiresAt } = body.cache.financials;
   assert.equal(Date.parse(expiresAt) - Date.parse(fetchedAt), 5 * 60 * 1000);
 });
+
+test('a partial refresh does not replace complete cached statements', async t => {
+  process.env.ALPHA_VANTAGE_API_KEY = 'k';
+  t.after(() => {
+    delete process.env.ALPHA_VANTAGE_API_KEY;
+    cache.now = Date.now;
+  });
+  const report = body => () => ({ body: { annualReports: [{ fiscalDateEnding: '2025-12-31', ...body }] } });
+  const down = [/company_tickers|fundamentals-timeseries/, () => ({ status: 500 })];
+  useFetch([
+    [/INCOME_STATEMENT/, report({ totalRevenue: '9' })],
+    [/BALANCE_SHEET/, report({ totalAssets: '20' })],
+    [/CASH_FLOW/, report({ operatingCashflow: '4' })],
+    down
+  ]);
+  await call('/api/company/TEST');
+
+  cache.now = () => Date.now() + 13 * 60 * 60 * 1000;
+  setFetch(fakeFetch([
+    [/INCOME_STATEMENT/, report({ totalRevenue: '10' })],
+    [/alphavantage/, () => ({ body: { Note: 'rate limit' } })],
+    down
+  ]));
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const { body } = await call('/api/company/TEST');
+    assert.equal(body.cache.financials.stale, true);
+    assert.equal(body.financials.annual[0].incomeStatement.revenue, 9);
+    assert.deepEqual(body.financials.missingStatements, []);
+  }
+});

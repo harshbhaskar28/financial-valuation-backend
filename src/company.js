@@ -8,6 +8,9 @@ const yahoo = require('./providers/yahoo');
 
 const optional = promise => promise.catch(() => null);
 
+const isComplete = financials => Boolean(financials) && !financials.partial
+  && !absentStatements([...financials.annual, ...financials.quarterly]).length;
+
 function getQuote(ticker) {
   return cache.wrap(`quote:${ticker}`, TTL.quote, () => firstSuccessful([
     () => yahoo.getQuote(ticker),
@@ -16,7 +19,8 @@ function getQuote(ticker) {
 }
 
 function getFinancials(ticker) {
-  return cache.wrap(`financials:${ticker}`, value => (value.partial ? TTL.partial : TTL.financials), async () => {
+  const key = `financials:${ticker}`;
+  return cache.wrap(key, value => (value.partial ? TTL.partial : TTL.financials), async () => {
     // A rate-limited Alpha Vantage bundle is kept only if no other source has the statements
     let partial = null;
     const financials = await firstSuccessful([
@@ -29,8 +33,12 @@ function getFinancials(ticker) {
       async () => sec.getFinancials(ticker, { splits: await optional(yahoo.getSplits(ticker)) || [] }),
       () => yahoo.getFinancials(ticker)
     ], `financial statements for ${ticker}`).catch(error => {
-      if (partial) return partial;
-      throw error;
+      if (!partial) throw error;
+      // Failing the reload makes the cache serve the complete entry it already holds
+      if (isComplete(cache.read(key)?.value)) {
+        throw new ApiError(429, 'RATE_LIMITED', `Only partial statements available for ${ticker}`);
+      }
+      return partial;
     });
     // Filers with several share classes (e.g. Visa) report no consolidated share count to EDGAR
     if (financials.source === 'sec-edgar' && !financials.quarterly[0]?.incomeStatement.dilutedShares) {
