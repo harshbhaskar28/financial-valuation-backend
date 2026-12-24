@@ -410,6 +410,7 @@ test('memo and qa fall back to a labeled local summary without any key', async (
   assert.deepEqual([body.provider, body.fallback], ['local', true]);
   assert.equal(body.fallbackReasons[0].code, 'AI_NOT_CONFIGURED');
   assert.match(body.result.summary, /not AI-generated.*revenue USD 460/);
+  assert.match(body.result.summary, /EBIT margin 23\.9%/);
   assert.match(body.result.valuationTakeaway, /USD 60\.00, 20\.0% versus the current price of USD 50\.00/);
   assert.match(body.result.valuationTakeaway, /12 analysts/);
   for (const key of ['bullThesis', 'bearThesis', 'risks']) assert.ok(body.result[key].length);

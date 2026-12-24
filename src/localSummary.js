@@ -29,7 +29,7 @@ function metrics({ quote, financials, analystConsensus }) {
     revenue: income.revenue ?? null,
     revenueGrowth: isNumber(latest?.incomeStatement.revenue) && prior?.incomeStatement.revenue > 0
       ? latest.incomeStatement.revenue / prior.incomeStatement.revenue - 1 : null,
-    operatingMargin: ratio(income.ebit, income.revenue),
+    ebitMargin: ratio(income.ebit, income.revenue),
     netMargin: ratio(income.netIncome, income.revenue),
     freeCashFlow,
     netDebt,
@@ -61,8 +61,8 @@ function signals(m) {
   const when = (value, test, list, text) => { if (isNumber(value) && test(value)) list.push(text); };
   when(m.revenueGrowth, v => v >= 0.05, bull, `Revenue grew ${percent(m.revenueGrowth)} in the latest fiscal year.`);
   when(m.revenueGrowth, v => v < 0, bear, `Revenue changed ${percent(m.revenueGrowth)} in the latest fiscal year.`);
-  when(m.operatingMargin, v => v >= 0.15, bull, `Operating margin is ${percent(m.operatingMargin)}.`);
-  when(m.operatingMargin, v => v < 0.05, bear, `Operating margin is only ${percent(m.operatingMargin)}.`);
+  when(m.ebitMargin, v => v >= 0.15, bull, `EBIT margin is ${percent(m.ebitMargin)}.`);
+  when(m.ebitMargin, v => v < 0.05, bear, `EBIT margin is only ${percent(m.ebitMargin)}.`);
   when(m.freeCashFlow, v => v > 0, bull, 'Free cash flow is positive.');
   when(m.freeCashFlow, v => v <= 0, bear, 'Free cash flow is not positive.');
   when(m.netDebt, v => v < 0, bull, 'Cash and short-term investments exceed total debt.');
@@ -78,7 +78,7 @@ function describe(company) {
   const name = company.profile.name;
   const operations = m.basis
     ? `${name} (${company.ticker}), ${m.basis}: revenue ${money(m.revenue, currency)}, annual revenue growth ${percent(m.revenueGrowth)}, `
-      + `operating margin ${percent(m.operatingMargin)}, net margin ${percent(m.netMargin)}, free cash flow ${money(m.freeCashFlow, currency)}, `
+      + `EBIT margin ${percent(m.ebitMargin)}, net margin ${percent(m.netMargin)}, free cash flow ${money(m.freeCashFlow, currency)}, `
       + `net debt ${money(m.netDebt, currency)}.`
     : `${name} (${company.ticker}): financial statements are unavailable.`;
   const valuation = `Current multiples: P/E ${multiple(m.pe)}, EV/EBITDA ${multiple(m.evEbitda)}, EV/Sales ${multiple(m.evSales)}, `
@@ -109,7 +109,7 @@ function qa(company) {
     answer: `${LABEL}. No AI model was available, so your question was not interpreted. Key reported figures: ${operations} ${valuation}`,
     citedMetrics: Object.entries({
       'Revenue growth': [m.revenueGrowth, percent],
-      'Operating margin': [m.operatingMargin, percent],
+      'EBIT margin': [m.ebitMargin, percent],
       'P/E': [m.pe, multiple],
       'EV/EBITDA': [m.evEbitda, multiple],
       'FCF yield': [m.fcfYield, percent]
