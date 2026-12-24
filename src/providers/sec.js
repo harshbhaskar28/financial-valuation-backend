@@ -21,6 +21,13 @@ const FLOWS = {
   incomeBeforeTax: ['IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest', 'IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments'],
   incomeTaxExpense: ['IncomeTaxExpenseBenefit'],
   netIncome: ['NetIncomeLoss', 'ProfitLoss'],
+  netInterestIncome: ['InterestIncomeExpenseNet', 'NetInterestIncome'],
+  noninterestIncome: ['NoninterestIncome'],
+  noninterestExpense: ['NoninterestExpense'],
+  provisionForCreditLosses: ['ProvisionForLoanLeaseAndOtherLosses', 'ProvisionForLoanAndLeaseLosses', 'ProvisionForCreditLosses', 'ProvisionForLoanLossesExpensed'],
+  loanCreditLossExpense: ['FinancingReceivableExcludingAccruedInterestCreditLossExpenseReversal'],
+  offBalanceSheetCreditLossExpense: ['OffBalanceSheetCreditLossLiabilityCreditLossExpenseReversal'],
+  netIncomeToCommon: ['NetIncomeLossAvailableToCommonStockholdersBasic', 'NetIncomeLossAvailableToCommonStockholdersDiluted'],
   depreciationAndAmortization: ['DepreciationDepletionAndAmortization', 'DepreciationAmortizationAndAccretionNet', 'DepreciationAndAmortization'],
   depreciation: ['Depreciation'],
   amortization: ['AmortizationOfIntangibleAssets'],
@@ -53,11 +60,16 @@ const INSTANTS = {
   longTermDebtTotal: ['LongTermDebt', 'LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities'],
   totalCurrentLiabilities: ['LiabilitiesCurrent'],
   totalLiabilities: ['Liabilities'],
-  preferredStock: ['PreferredStockValue'],
+  preferredStock: ['PreferredStockValue', 'PreferredStockValueOutstanding', 'PreferredStockIncludingAdditionalPaidInCapital', 'PreferredStockIncludingAdditionalPaidInCapitalNetOfDiscount'],
   minorityInterest: ['MinorityInterest'],
   totalEquity: ['StockholdersEquity', 'StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest'],
   equityWithNoncontrolling: ['StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest'],
-  liabilitiesAndEquity: ['LiabilitiesAndStockholdersEquity']
+  liabilitiesAndEquity: ['LiabilitiesAndStockholdersEquity'],
+  goodwill: ['Goodwill'],
+  intangibleAssets: ['IntangibleAssetsNetExcludingGoodwill', 'OtherIntangibleAssetsNet'],
+  finiteLivedIntangibles: ['FiniteLivedIntangibleAssetsNet'],
+  indefiniteLivedIntangibles: ['IndefiniteLivedIntangibleAssetsExcludingGoodwill'],
+  deposits: ['Deposits']
 };
 
 const days = (from, to) => (Date.parse(to) - Date.parse(from)) / 86400000;
@@ -164,6 +176,8 @@ function parseCompanyFacts(payload, { splits = [], maxAnnual = 10, maxQuarterly 
     raw.sellingGeneralAndAdministrativeExpenses ??= isNumber(raw.sellingAndMarketing) && isNumber(raw.generalAndAdministrative)
       ? raw.sellingAndMarketing + raw.generalAndAdministrative : null;
     raw.depreciationAndAmortization ??= add(raw.depreciation, raw.amortization);
+    raw.provisionForCreditLosses ??= add(raw.loanCreditLossExpense, raw.offBalanceSheetCreditLossExpense);
+    raw.intangibleAssets ??= add(raw.finiteLivedIntangibles, raw.indefiniteLivedIntangibles);
 
     raw.shortTermDebt = raw.debtCurrent ?? add(raw.longTermDebtCurrent, raw.shortTermBorrowings ?? raw.commercialPaper);
     raw.longTermDebt = raw.longTermDebtNoncurrent

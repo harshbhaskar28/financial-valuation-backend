@@ -65,6 +65,62 @@ test('SEC facts derive Q4 and discrete quarterly cash flow', () => {
   assert.equal(quarterly[0].incomeStatement.eps, 0.24);
 });
 
+test('SEC bank facts map to annual, quarterly and LTM statements', () => {
+  const facts = companyFacts();
+  const gaap = facts.facts['us-gaap'];
+  const scale = (concept, factor) => ({
+    units: { USD: concept.units.USD.map(fact => ({ ...fact, val: fact.val * factor })) }
+  });
+  const income = [
+    ['netInterestIncome', 'InterestIncomeExpenseNet', 7],
+    ['noninterestIncome', 'NoninterestIncome', 3],
+    ['noninterestExpense', 'NoninterestExpense', 6],
+    ['provisionForCreditLosses', 'ProvisionForLoanLeaseAndOtherLosses', 2],
+    ['netIncomeToCommon', 'NetIncomeLossAvailableToCommonStockholdersBasic', 1]
+  ];
+  const balance = [
+    ['goodwill', 'Goodwill', 2],
+    ['intangibleAssets', 'IntangibleAssetsNetExcludingGoodwill', 1],
+    ['deposits', 'Deposits', 11],
+    ['preferredStock', 'PreferredStockValueOutstanding', 3]
+  ];
+  for (const [, tag, factor] of income) gaap[tag] = scale(gaap.Revenues, factor);
+  for (const [, tag, factor] of balance) gaap[tag] = scale(gaap.CashAndCashEquivalentsAtCarryingValue, factor);
+  gaap.PreferredStockIncludingAdditionalPaidInCapitalNetOfDiscount = gaap.PreferredStockValueOutstanding;
+  gaap.PreferredStockValueOutstanding = {
+    units: { USD: gaap.PreferredStockValueOutstanding.units.USD.filter(fact => fact.end !== '2025-12-31') }
+  };
+
+  const { annual, quarterly } = parseCompanyFacts(facts, { now });
+  const ltm = computeLtm(quarterly, annual);
+  for (const [field, , factor] of income) {
+    assert.equal(annual[0].incomeStatement[field], 460 * factor, field);
+    assert.equal(quarterly[0].incomeStatement[field], 130 * factor, field);
+    assert.equal(ltm.incomeStatement[field], 460 * factor, field);
+  }
+  for (const [field, , factor] of balance) {
+    assert.equal(annual[0].balanceSheet[field], 55 * factor, field);
+    assert.equal(quarterly[1].balanceSheet[field], 50 * factor, field);
+    assert.equal(ltm.balanceSheet[field], 55 * factor, field);
+  }
+});
+
+test('unreported bank facts remain null and LTM does not sum incomplete flows', () => {
+  const facts = companyFacts();
+  const gaap = facts.facts['us-gaap'];
+  gaap.NetInterestIncome = {
+    units: { USD: gaap.Revenues.units.USD.filter(fact => fact.end !== '2025-06-30') }
+  };
+  const { annual, quarterly } = parseCompanyFacts(facts, { now });
+  assert.equal(annual[0].incomeStatement.netInterestIncome, 460);
+  assert.equal(quarterly[2].incomeStatement.netInterestIncome, null);
+  const ltm = computeLtm(quarterly, annual);
+  assert.equal(ltm.incomeStatement.netInterestIncome, null);
+  assert.equal(ltm.incomeStatement.netIncomeToCommon, null);
+  assert.equal(ltm.balanceSheet.intangibleAssets, null);
+  assert.equal(ltm.balanceSheet.deposits, null);
+});
+
 test('LTM sums flows and takes the latest balance sheet', () => {
   const ltm = computeLtm(parseCompanyFacts(companyFacts(), { now }).quarterly);
   assert.equal(ltm.period, 'LTM');

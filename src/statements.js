@@ -3,13 +3,14 @@ const SECTIONS = {
     'revenue', 'costOfRevenue', 'grossProfit', 'researchAndDevelopmentExpenses',
     'sellingGeneralAndAdministrativeExpenses', 'operatingExpenses', 'ebit', 'ebitda',
     'depreciationAndAmortization', 'interestExpense', 'incomeBeforeTax', 'incomeTaxExpense',
-    'netIncome', 'eps', 'dilutedShares'
+    'netIncome', 'eps', 'dilutedShares', 'netInterestIncome', 'noninterestIncome',
+    'noninterestExpense', 'provisionForCreditLosses', 'netIncomeToCommon'
   ],
   balanceSheet: [
     'cashAndCashEquivalents', 'shortTermInvestments', 'accountsReceivable', 'inventory',
     'totalCurrentAssets', 'totalAssets', 'accountsPayable', 'shortTermDebt', 'longTermDebt',
     'totalDebt', 'totalCurrentLiabilities', 'totalLiabilities', 'preferredStock',
-    'minorityInterest', 'totalEquity'
+    'minorityInterest', 'totalEquity', 'goodwill', 'intangibleAssets', 'deposits'
   ],
   cashFlow: [
     'operatingCashFlow', 'capitalExpenditure', 'freeCashFlow', 'depreciationAndAmortization',
