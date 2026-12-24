@@ -103,18 +103,4 @@ function memo(company) {
   };
 }
 
-function qa(company) {
-  const { m, operations, valuation } = describe(company);
-  return {
-    answer: `${LABEL}. No AI model was available, so your question was not interpreted. Key reported figures: ${operations} ${valuation}`,
-    citedMetrics: Object.entries({
-      'Revenue growth': [m.revenueGrowth, percent],
-      'EBIT margin': [m.ebitMargin, percent],
-      'P/E': [m.pe, multiple],
-      'EV/EBITDA': [m.evEbitda, multiple],
-      'FCF yield': [m.fcfYield, percent]
-    }).filter(([, [value]]) => isNumber(value)).map(([label, [value, format]]) => `${label}: ${format(value)}`)
-  };
-}
-
-module.exports = { LABEL, builders: { memo, qa } };
+module.exports = { LABEL, builders: { memo } };

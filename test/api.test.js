@@ -192,9 +192,14 @@ test('AI passthrough forwards the body and upstream status', async () => {
 
 test('AI tasks return the structured tool result', async () => {
   process.env.ANTHROPIC_API_KEY = 'k';
-  useFetch([[/anthropic/, () => ({ body: { content: [{ type: 'tool_use', input: { answer: 'yes', citedMetrics: [] } }] } })]]);
+  useFetch([[/anthropic/, () => ({ body: { content: [{ type: 'tool_use', input: {
+    answer: 'yes [S1]', citedMetrics: [], citationIds: ['S1'], grounded: true, ungroundedReason: null
+  } }] } })]]);
   const { body } = await call('/api/ai-analysis', { task: 'qa', ticker: 'test', question: 'Growing?' });
-  assert.deepEqual(body.result, { answer: 'yes', citedMetrics: [] });
+  assert.equal(body.result.answer, 'yes [S1]');
+  assert.deepEqual(body.result.citedMetrics, []);
+  assert.equal(body.result.citations[0].id, 'S1');
+  assert.equal(body.result.grounded, true);
   assert.equal(body.ticker, 'TEST');
   assert.equal(body.provider, 'anthropic');
   const sent = JSON.parse(fetch.calls.at(-1).options.body);
@@ -404,7 +409,7 @@ test('providers are tried in order, and AI_PROVIDER moves one to the front', asy
   assert.equal((await call('/api/ai-analysis', { task: 'memo', ticker: 'TEST' })).body.provider, 'anthropic');
 });
 
-test('memo and qa fall back to a labeled local summary without any key', async () => {
+test('memo falls back to a labeled local summary and qa handles unavailable evidence without any key', async () => {
   const { status, body } = await call('/api/ai-analysis', { task: 'memo', ticker: 'TEST' });
   assert.equal(status, 200);
   assert.deepEqual([body.provider, body.fallback], ['local', true]);
@@ -416,8 +421,10 @@ test('memo and qa fall back to a labeled local summary without any key', async (
   for (const key of ['bullThesis', 'bearThesis', 'risks']) assert.ok(body.result[key].length);
 
   const answer = (await call('/api/ai-analysis', { task: 'qa', ticker: 'TEST', question: 'Why?' })).body;
-  assert.match(answer.result.answer, /question was not interpreted/);
-  assert.ok(answer.result.citedMetrics.length);
+  assert.match(answer.result.answer, /do not contain enough information/);
+  assert.equal(answer.result.grounded, false);
+  assert.deepEqual(answer.result.citedMetrics, []);
+  assert.deepEqual(answer.result.citations, []);
   assert.equal(fetch.calls.filter(c => /anthropic|chat\/completions/.test(c.url)).length, 0);
 });
 

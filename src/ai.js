@@ -3,6 +3,7 @@ const { getCompany } = require('./company');
 const { curatedPeers } = require('./peers');
 const llm = require('./llm');
 const local = require('./localSummary');
+const { answerCompanyQuestion } = require('./companyQa');
 
 const string = { type: 'string' };
 const number = { type: 'number' };
@@ -35,10 +36,7 @@ const TASKS = {
     instruction: 'Recommend comparable public companies and explain each choice.',
     schema: object({ peers: { type: 'array', items: object({ symbol: string, rationale: string }) } })
   },
-  qa: {
-    instruction: 'Answer the question using only the supplied data; say so if the data cannot answer it.',
-    schema: object({ answer: string, citedMetrics: strings })
-  }
+  qa: {}
 };
 
 function summarize(company) {
@@ -121,25 +119,24 @@ async function structuredFromFree(id, { task, definition, prompt, company }) {
   return { model, result };
 }
 
-// memo and qa degrade to the local summary; other tasks report why no model answered
-async function runTask({ task, ticker, question, model }) {
+async function runTask({ task, ticker, question, model, modelContext, history }) {
   const definition = Object.hasOwn(TASKS, task) ? TASKS[task] : null;
   if (!definition) {
     throw new ApiError(400, 'INVALID_REQUEST', `Send "messages", or "task" set to one of: ${[...Object.keys(TASKS), 'driverCommentary'].join(', ')}`);
   }
   const symbol = normalizeTicker(ticker);
-  if (task === 'qa' && !(typeof question === 'string' && question.trim())) {
-    throw new ApiError(400, 'INVALID_REQUEST', '"question" is required for task "qa"');
+  if (task === 'qa') {
+    if (!(typeof question === 'string' && question.trim())) {
+      throw new ApiError(400, 'INVALID_REQUEST', '"question" is required for task "qa"');
+    }
+    return answerCompanyQuestion({ ticker: symbol, question, model, modelContext, history });
   }
   const providers = llm.configuredProviders();
   const fallback = Object.hasOwn(local.builders, task) ? local.builders[task] : null;
   if (!providers.length && !fallback) throw llm.notConfigured();
 
   const company = await getCompany(symbol);
-  const extra = [
-    task === 'qa' ? `Question: ${question.trim().slice(0, 2000)}` : '',
-    task === 'peers' && curatedPeers(symbol) ? `Candidate peers: ${curatedPeers(symbol).symbols.join(', ')}` : ''
-  ].filter(Boolean).join('\n');
+  const extra = task === 'peers' && curatedPeers(symbol) ? `Candidate peers: ${curatedPeers(symbol).symbols.join(', ')}` : '';
   const input = { task, definition, prompt: `${definition.instruction}\n${extra}`, company, model };
 
   const errors = [];
